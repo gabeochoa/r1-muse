@@ -26,42 +26,44 @@ internal class ChatSidebar(context: Context, private val chats: List<Chat>, priv
                            private val onSpaces: () -> Unit, private val onClose: () -> Unit) : FrameLayout(context) {
     class Chat(val session: String, val title: String, val preview: String, val pinned: Boolean, val channel: Boolean, val unread: Boolean)
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
-    private val panel = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; isClickable = true; setBackgroundColor(Color.rgb(255, 77, 0)); elevation = dp(10).toFloat() }
+    private val panel = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; isClickable = true; setBackgroundColor(Color.WHITE); elevation = dp(10).toFloat() }
     private val scrim = View(context).apply { setBackgroundColor(Color.BLACK); alpha = 0f; setOnClickListener { close() } }
     private val scroll = ScrollView(context).apply { isVerticalScrollBarEnabled = false }
     private val rows = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), dp(2), dp(10), dp(10)) }
     private var closing = false
     private var downX = 0f
-    private val panelWidth get() = (resources.displayMetrics.widthPixels * .90f).toInt()
+    private val muse = context.getSharedPreferences("gadget_ui", Context.MODE_PRIVATE).getString("sidebar_style", "r1") == "muse"
+    private val panelWidth get() = (resources.displayMetrics.widthPixels * if (muse) .76f else .90f).toInt()
     private val ink = Color.rgb(19, 12, 8)
-    private val faded = Color.rgb(19, 12, 8)
+    private val faded = Color.rgb(116, 116, 120)
     private var picked = maxOf(0, chats.indexOfFirst { it.session == current })
     private var query = ""
     private val shown get() = chats.filter { query.isBlank() || it.title.contains(query, true) }
     private val ch = TextView(context)
 
     init {
+        if (!muse) panel.setBackgroundColor(Color.rgb(255, 77, 0))
         val search = EditText(context).apply {
             hint = "Search"; textSize = 16f; setTextColor(ink); setHintTextColor(faded); isSingleLine = true; imeOptions = EditorInfo.IME_ACTION_SEARCH
             setPadding(dp(16), 0, dp(12), 0)
-            background = GradientDrawable().apply { cornerRadius = dp(20).toFloat(); setColor(Color.rgb(255, 240, 230)); setStroke(dp(2), ink) }
+            background = GradientDrawable().apply { cornerRadius = dp(20).toFloat(); setColor(if (muse) Color.WHITE else Color.rgb(255, 240, 230)); if (muse) setStroke(1, Color.rgb(222, 222, 226)) else setStroke(dp(2), ink) }
             addTextChangedListener(object : TextWatcher {
                 override fun afterTextChanged(s: Editable?) = fill(s?.toString().orEmpty())
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             })
         }
-        panel.addView(ch.apply { textSize = 12f; typeface = Typeface.MONOSPACE; setTextColor(ink); setPadding(dp(20), dp(34), 0, 0) })
-        panel.addView(TextView(context).apply { text = "PICK A\nCHANNEL"; textSize = 28f; setLineSpacing(0f, .92f); typeface = Typeface.create("sans-serif-black", Typeface.NORMAL); setTextColor(ink); setPadding(dp(18), dp(8), 0, dp(4)) })
-        panel.addView(search, LinearLayout.LayoutParams(-1, dp(36)).apply { setMargins(dp(16), dp(6), dp(16), dp(8)) })
+        if (!muse) panel.addView(ch.apply { textSize = 12f; typeface = Typeface.MONOSPACE; setTextColor(ink); setPadding(dp(20), dp(34), 0, 0) })
+        if (!muse) panel.addView(TextView(context).apply { text = "PICK A\nCHANNEL"; textSize = 28f; setLineSpacing(0f, .92f); typeface = Typeface.create("sans-serif-black", Typeface.NORMAL); setTextColor(ink); setPadding(dp(18), dp(8), 0, dp(4)) })
+        panel.addView(search, LinearLayout.LayoutParams(-1, dp(36)).apply { setMargins(if (muse) dp(12) else dp(16), if (muse) dp(30) else dp(6), if (muse) dp(12) else dp(16), if (muse) dp(10) else dp(8)) })
         scroll.addView(rows); panel.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         panel.addView(TextView(context).apply {
-            text = if (connected) "SPACES  ›      TURN TO TUNE" else "SPACES · OFFLINE"; textSize = 13f; typeface = Typeface.MONOSPACE; setTextColor(ink); gravity = Gravity.CENTER_VERTICAL; setPadding(dp(20), 0, 0, 0)
+            text = if (muse) "Spaces" else if (connected) "SPACES  ›      TURN TO TUNE" else "SPACES · OFFLINE"; textSize = if (muse) 16f else 13f; if (!muse) typeface = Typeface.MONOSPACE; setTextColor(ink); gravity = Gravity.CENTER_VERTICAL; setPadding(dp(20), 0, 0, 0)
             setOnClickListener { close(onSpaces) }
         }, LinearLayout.LayoutParams(-1, dp(48)))
         fill("")
         addView(scrim, LayoutParams(-1, -1)); addView(panel, LayoutParams(panelWidth, -1))
-        AvatarSync.still(context)?.let { still -> BitmapFactory.decodeFile(still.path)?.let { src ->
+        if (!muse) AvatarSync.still(context)?.let { still -> BitmapFactory.decodeFile(still.path)?.let { src ->
             val w = (src.width * .52f).toInt(); val face = android.graphics.Bitmap.createBitmap(src, (src.width - w) / 2, (src.height * .04f).toInt(), w, w)
             panel.addView(ImageView(context).apply { setImageBitmap(face); clipToOutline = true
                 outlineProvider = object : ViewOutlineProvider() { override fun getOutline(v: View, o: Outline) = o.setRoundRect(0, 0, v.width, v.height, dp(8).toFloat()) }
@@ -85,28 +87,28 @@ internal class ChatSidebar(context: Context, private val chats: List<Chat>, priv
             if (sec.isNotBlank() && sec != section) {
                 section = sec
                 val head = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(10), dp(10), dp(4), dp(2)) }
-                head.addView(TextView(context).apply { text = sec.uppercase(); textSize = 11f; typeface = Typeface.MONOSPACE; letterSpacing = .12f; setTextColor(ink) }, LinearLayout.LayoutParams(0, -2, 1f))
+                head.addView(TextView(context).apply { text = if (muse) "$sec ⌄" else sec.uppercase(); textSize = if (muse) 15f else 11f; if (!muse) typeface = Typeface.MONOSPACE; if (!muse) letterSpacing = .12f; setTextColor(if (muse) Color.rgb(82, 82, 86) else ink) }, LinearLayout.LayoutParams(0, -2, 1f))
                 if (sec == "Side chats") head.addView(TextView(context).apply { text = "+"; textSize = 24f; setTextColor(ink); gravity = Gravity.CENTER; contentDescription = "New chat"; setOnClickListener { close(onNew) } }, LinearLayout.LayoutParams(dp(36), dp(32)))
                 rows.addView(head)
             }
             n++; val sel = n == picked
-            rows.addView(View(context).apply { setBackgroundColor(ink) }, LinearLayout.LayoutParams(-1, dp(2)).apply { setMargins(dp(8), 0, dp(8), 0) })
+            if (!muse) rows.addView(View(context).apply { setBackgroundColor(ink) }, LinearLayout.LayoutParams(-1, dp(2)).apply { setMargins(dp(8), 0, dp(8), 0) })
             val row = LinearLayout(context).apply {
                 gravity = Gravity.CENTER_VERTICAL; setPadding(dp(10), 0, dp(8), 0); isClickable = true
-                if (sel) setBackgroundColor(ink)
+                if (sel) { if (muse) background = GradientDrawable().apply { cornerRadius = dp(11).toFloat(); setColor(Color.rgb(244, 244, 246)) } else setBackgroundColor(ink) }
                 setOnClickListener { close { onPick(chat.session, chat.title) } }
             }
-            val fg = if (sel) Color.rgb(255, 106, 42) else ink
-            row.addView(TextView(context).apply { text = "%02d".format(n); textSize = 12f; typeface = Typeface.MONOSPACE; setTextColor(fg) }, LinearLayout.LayoutParams(dp(30), -2))
+            val fg = if (sel && !muse) Color.rgb(255, 106, 42) else ink
+            if (!muse) row.addView(TextView(context).apply { text = "%02d".format(n); textSize = 12f; typeface = Typeface.MONOSPACE; setTextColor(fg) }, LinearLayout.LayoutParams(dp(30), -2))
             if (chat.channel) row.addView(TextView(context).apply { text = "◎"; textSize = 19f; setTextColor(fg); gravity = Gravity.CENTER }, LinearLayout.LayoutParams(dp(26), -2))
-            else if (chat.pinned) row.addView(ImageView(context).apply { setImageResource(R.drawable.ic_pin); imageTintList = android.content.res.ColorStateList.valueOf(fg); contentDescription = "Pinned"; setPadding(dp(6), dp(6), dp(6), dp(6)) }, LinearLayout.LayoutParams(dp(26), dp(26)))
+            else if (chat.pinned) row.addView(ImageView(context).apply { setImageResource(R.drawable.ic_pin); imageTintList = android.content.res.ColorStateList.valueOf(if (muse) faded else fg); contentDescription = "Pinned"; setPadding(dp(6), dp(6), dp(6), dp(6)) }, LinearLayout.LayoutParams(dp(26), dp(26)))
             else if (chat.session.isNotBlank()) row.addView(View(context), LinearLayout.LayoutParams(dp(6), 1))
             row.addView(TextView(context).apply {
-                text = chat.title.uppercase(); textSize = 13f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(fg)
-                typeface = Typeface.create(Typeface.MONOSPACE, if (chat.unread || chat.session == current) Typeface.BOLD else Typeface.NORMAL)
+                text = if (muse) chat.title else chat.title.uppercase(); textSize = if (muse) 16f else 13f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(fg)
+                typeface = Typeface.create(if (muse) Typeface.DEFAULT else Typeface.MONOSPACE, if (chat.unread || chat.session == current) Typeface.BOLD else Typeface.NORMAL)
             }, LinearLayout.LayoutParams(0, -2, 1f))
             if (chat.unread) row.addView(View(context).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.rgb(232, 74, 60)) } }, LinearLayout.LayoutParams(dp(8), dp(8)))
-            rows.addView(row, LinearLayout.LayoutParams(-1, dp(44)).apply { setMargins(dp(8), 0, dp(8), 0) })
+            rows.addView(row, LinearLayout.LayoutParams(-1, dp(if (muse) 42 else 44)).apply { setMargins(dp(8), 0, dp(8), 0) })
         }
     }
 

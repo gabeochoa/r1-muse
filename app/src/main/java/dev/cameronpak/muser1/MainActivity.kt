@@ -622,6 +622,7 @@ class MainActivity : MuseActivity() {
             screen.settingsChoices = { title ->
                 val ui = getSharedPreferences("gadget_ui", MODE_PRIVATE)
                 when (title) {
+                    "Sidebar style" -> SettingsChoice(listOf("R1 Channel", "Muse"), { if (ui.getString("sidebar_style", "r1") == "muse") 1 else 0 }) { ui.edit().putString("sidebar_style", if (it == 1) "muse" else "r1").apply() }
                     "Sound" -> SettingsChoice(listOf("All", "Own only", "Silent"), { voiceMode }) { setReplyMode(it) }
                     "Avatar size" -> intArrayOf(100, 66, 33, 0).let { sizes -> SettingsChoice(listOf("Full height", "Large", "Medium", "Whole avatar"),
                         { sizes.indexOf(ui.getInt("avatar_zoom", 100)).coerceAtLeast(0) }) { ui.edit().putInt("avatar_zoom", sizes[it]).apply(); screen.requestLayout(); screen.invalidate() } }
@@ -663,6 +664,7 @@ class MainActivity : MuseActivity() {
                         ui.edit().putInt("avatar_zoom", when (ui.getInt("avatar_zoom", 100)) { 100 -> 66; 66 -> 33; 33 -> 0; else -> 100 }).apply()
                         screen.requestLayout(); screen.invalidate()
                     },
+                    SettingsRow("Appearance", "Sidebar style", { if (ui.getString("sidebar_style", "r1") == "muse") "Muse" else "R1 Channel" }) { ui.edit().putString("sidebar_style", if (ui.getString("sidebar_style", "r1") == "muse") "r1" else "muse").apply() },
                     SettingsRow("Appearance", "Wake on button only", { if (buttonWakeOnly) "On" else "Off" }) {
                         ui.edit().putBoolean("button_wake_only", !buttonWakeOnly).apply() },
                     SettingsRow("Appearance", "Screen timeout", { screenTimeoutLabel() }) {

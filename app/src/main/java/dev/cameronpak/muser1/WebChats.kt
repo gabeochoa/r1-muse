@@ -28,11 +28,23 @@ internal object WebChats {
         post { evaluateJavascript(code) { if (c.isActive) c.resume(if (it == "null") null else runCatching { JSONArray("[$it]").optString(0) }.getOrNull() ?: it) } }
     }
 
-    fun web(context: Context) = WebView(context).apply {
+    fun web(context: Context): WebView {
+        // One-time session handoff from Hanabi's Chrome (scripts/import-hanabi-chats.py).
+        val file = java.io.File(context.noBackupFilesDir, "web-cookies.json")
+        if (file.exists()) runCatching {
+            val rows = JSONArray(file.readText()); val jar = CookieManager.getInstance()
+            for (i in 0 until rows.length()) rows.getJSONObject(i).let { c ->
+                val domain = c.getString("domain"); val url = "https://" + domain.trimStart('.') + c.optString("path", "/")
+                jar.setCookie(url, "${c.getString("name")}=${c.getString("value")}; Domain=$domain; Path=${c.optString("path", "/")}" + (if (c.optBoolean("secure")) "; Secure" else ""))
+            }
+            jar.flush()
+        }.also { file.delete() }
+        return WebView(context).apply {
         settings.javaScriptEnabled = true; settings.domStorageEnabled = true
         settings.useWideViewPort = true; settings.loadWithOverviewMode = true
         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
         webViewClient = WebViewClient()
+        }
     }
 
     private val rowsJs = """(() => {let sec='',out=[];let r=document.querySelector('[data-testid=hatch-thread-row]');if(!r)return '[]';let p=r;for(let i=0;i<6;i++)p=p.parentElement;for(let e of p.querySelectorAll('*')){if(e.children.length===0&&['Channels','Side chats'].includes(e.innerText))sec=e.innerText;if(e.dataset&&e.dataset.testid==='hatch-thread-row')out.push({title:e.querySelector('[title]')?.title||'',channel:sec==='Channels',pinned:!!e.querySelector('p svg'),unread:e.innerText.includes('Unread updates')})}return JSON.stringify(out)})()"""

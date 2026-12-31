@@ -28,7 +28,7 @@ with tempfile.TemporaryDirectory() as tmp:
         if not ok.match(session): continue
         docs.append((session, json.loads(f.read_text())))
     # Live web order + pins when a Hanabi checkout is named; else last-scraped order/state.
-    web = []
+    web = []; cookies = []
     hanabi = os.environ.get("HANABI_DIR")
     if hanabi:
         sys.path.insert(0, str(Path(hanabi) / "scripts"))
@@ -39,6 +39,8 @@ with tempfile.TemporaryDirectory() as tmp:
             with muse_bridge.browser_lock(cfg):
                 with muse_bridge.Browser(cfg) as b:
                     b.threads()
+                    b.page.call("Network.enable")
+                    cookies = [c for c in b.page.call("Network.getAllCookies").get("cookies", []) if c["domain"].endswith(("muse.ai", "meta.ai"))]
                     web = b.page.evaluate("""(() => {let sec='',out=[];let r=document.querySelector('[data-testid=hatch-thread-row]');let p=r;for(let i=0;i<6;i++)p=p.parentElement;for(let e of p.querySelectorAll('*')){if(e.children.length===0&&['Channels','Side chats'].includes(e.innerText))sec=e.innerText;if(e.dataset&&e.dataset.testid==='hatch-thread-row')out.push({title:e.querySelector('[title]')?.title||'',channel:sec==='Channels',pinned:!!e.querySelector('p svg'),unread:e.innerText.includes('Unread updates')})}return out})()""") or []
         finally:
             if proc: run_muse.stop(proc)
@@ -59,6 +61,7 @@ with tempfile.TemporaryDirectory() as tmp:
         (out / "no_backup/chats" / (session + ".json")).write_text(json.dumps(turns))
         x = by.get(doc.get("title"), (0, {}))[1]
         chats.append({"session": session, "title": doc.get("title") or "Chat", "pinned": bool(x.get("pinned")), "channel": bool(x.get("channel")), "unread": bool(x.get("unread"))})
+    if cookies: (out / "no_backup/web-cookies.json").write_text(json.dumps(cookies))
     (out / "no_backup/chats-import.json").write_text(json.dumps({"chats": chats, "spaces": state.get("spaces") or {}}))
     if not chats: sys.exit("No Hanabi Muse side chats found.")
     tar = out / "in.tar"
