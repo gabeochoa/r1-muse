@@ -135,6 +135,14 @@ internal class MuseScreen(
     private var locked = false
     val isLocked get() = locked
     /** Locked, as on the Charm: the Muse stands back, a little dim, under a small padlock; touches do nothing. */
+    private var darkView: View? = null
+    var onWake: () -> Unit = {}
+    fun setDark(on: Boolean) {
+        if (on == (darkView != null)) return
+        if (on) { darkView = View(context).apply { setBackgroundColor(Color.BLACK); isClickable = true; setOnTouchListener { _, e -> if (e.actionMasked == MotionEvent.ACTION_DOWN) onWake(); true } }; addView(darkView) }
+        else { removeView(darkView); darkView = null }
+        requestLayout()
+    }
     fun setLocked(on: Boolean) {
         if (locked == on || !simple) return
         locked = on
@@ -1739,7 +1747,8 @@ internal class MuseScreen(
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (locked) return true
+        if (darkView != null) return super.dispatchTouchEvent(event)
+        if (locked) { if (event.actionMasked == MotionEvent.ACTION_DOWN) onActivity(); return true }
         if (overlay != null) return super.dispatchTouchEvent(event)
         if (page == 0 && !musicPill.isEmpty) {
             if (event.actionMasked == MotionEvent.ACTION_DOWN) { musicDown = musicPill.contains(event.x, event.y); musicDownX = event.x; musicDownY = event.y }
@@ -1815,6 +1824,7 @@ internal class MuseScreen(
         captionLabel.measure(MeasureSpec.makeMeasureSpec(w - dp(40), MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec(dp(30), MeasureSpec.AT_MOST))
         caption.measure(MeasureSpec.makeMeasureSpec(w - dp(36), MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec((h * .34f).toInt(), MeasureSpec.AT_MOST))
         overlay?.measure(exact(w), exact(h))
+        darkView?.measure(exact(w), exact(h))
         if (toys.parent != null) toys.measure(exact(w), exact(h))
         if (settingsPanel.parent != null) settingsPanel.measure(exact(w), exact(h))
         if (voiceNotes.parent != null) voiceNotes.measure(exact(w), exact(h))
@@ -1853,6 +1863,7 @@ internal class MuseScreen(
         val captionTop = labelTop + captionLabel.measuredHeight + dp(10)
         caption.layout((width - caption.measuredWidth) / 2, captionTop, (width + caption.measuredWidth) / 2, captionTop + caption.measuredHeight)
         overlay?.layout(0, 0, width, height)
+        darkView?.layout(0, 0, width, height)
         if (toys.parent != null) toys.layout(0, 0, width, height)
         if (pictureView.parent != null) pictureView.layout(0, 0, width, height)
         if (settingsPanel.parent != null) settingsPanel.layout(0, 0, width, height)

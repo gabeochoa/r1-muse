@@ -18,9 +18,10 @@ import android.widget.TextView
 import kotlin.math.abs
 
 /** Curtain of chats. Jolly's tile straddles its edge; each chat carries a polka dot of its own. */
-internal class ChatSidebar(context: Context, chats: List<Triple<String, String, String>>, current: String, connected: Boolean,
+internal class ChatSidebar(context: Context, chats: List<Chat>, current: String, connected: Boolean,
                            private val onPick: (String, String) -> Unit, private val onNew: () -> Unit,
                            private val onSpaces: () -> Unit, private val onClose: () -> Unit) : FrameLayout(context) {
+    class Chat(val session: String, val title: String, val preview: String, val pinned: Boolean, val channel: Boolean, val unread: Boolean)
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
     private val panel = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; isClickable = true }
     private val scrim = View(context).apply { setBackgroundColor(Color.BLACK); alpha = 0f; setOnClickListener { close() } }
@@ -45,7 +46,11 @@ internal class ChatSidebar(context: Context, chats: List<Triple<String, String, 
         panel.addView(head, LinearLayout.LayoutParams(-1, dp(90)))
         scroll.addView(LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(10), dp(2), dp(10), dp(8))
-            chats.forEach { (session, title, preview) ->
+            var section = ""
+            chats.forEach { chat ->
+                val session = chat.session; val title = chat.title; val preview = chat.preview
+                val sec = when { session.isBlank() -> ""; chat.channel -> "CHANNELS"; else -> "SIDE CHATS" }
+                if (sec.isNotBlank() && sec != section) { section = sec; addView(TextView(context).apply { text = sec; textSize = 10f; letterSpacing = .16f; typeface = Typeface.MONOSPACE; setTextColor(Color.rgb(94, 168, 255)); setPadding(dp(12), dp(13), 0, dp(5)) }) }
                 val active = session == current
                 val row = LinearLayout(context).apply {
                     gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), dp(9), dp(10), dp(9)); isClickable = true
@@ -56,9 +61,13 @@ internal class ChatSidebar(context: Context, chats: List<Triple<String, String, 
                     LinearLayout.LayoutParams(dp(if (active) 13 else 9), dp(if (active) 13 else 9)).apply { rightMargin = dp(12); leftMargin = dp(if (active) 0 else 2) })
                 row.addView(LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
-                    addView(TextView(context).apply { text = title; textSize = 17f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(ink); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL); includeFontPadding = false })
+                    val titleRow = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+                    if (chat.pinned) titleRow.addView(ImageView(context).apply { setImageResource(R.drawable.ic_pin); imageTintList = android.content.res.ColorStateList.valueOf(Color.rgb(255, 194, 75)); contentDescription = "Pinned" }, LinearLayout.LayoutParams(dp(14), dp(14)).apply { rightMargin = dp(4) })
+                    titleRow.addView(TextView(context).apply { text = title; textSize = 17f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(ink); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL); includeFontPadding = false })
+                    addView(titleRow)
                     if (preview.isNotBlank()) addView(TextView(context).apply { text = preview; textSize = 12f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(faded); setPadding(0, dp(3), 0, 0); includeFontPadding = false })
                 }, LinearLayout.LayoutParams(0, -2, 1f))
+                if (chat.unread) row.addView(View(context).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.rgb(232, 74, 60)) } }, LinearLayout.LayoutParams(dp(9), dp(9)))
                 addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(2) })
             }
         })

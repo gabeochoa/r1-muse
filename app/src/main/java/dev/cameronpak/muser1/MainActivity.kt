@@ -180,6 +180,7 @@ class MainActivity : MuseActivity() {
     private fun setBrightness(level: Float) { window.attributes = window.attributes.apply { screenBrightness = level } }
     internal fun stayAwake() {
         if (!simpleMode) return
+        if (darkRest && ::screen.isInitialized) { darkRest = false; screen.setDark(false); screen.restVideo(false) }
         resting = false; sleepRequested = false
         setBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -199,11 +200,15 @@ class MainActivity : MuseActivity() {
         }
     }
     /** Switch the screen off. Without the side-button service, Android's own timeout does it a minute later. */
+    @Volatile private var darkRest = false
+    /** The digitizer has no double-tap wake, so "off" here is black at zero brightness with touch live. */
     private fun sleepScreen() {
-        sleepRequested = true
-        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        screen.keepScreenOn = false
-        SideButtonService.instance?.screenOff()
+        darkRest = true; resting = true
+        setBrightness(0f); screen.restVideo(true); screen.setDark(true)
+    }
+    fun wakeTouch(): Boolean {
+        if (!darkRest) return false
+        darkRest = false; screen.setDark(false); screen.restVideo(false); lockJob?.cancel(); screen.setLocked(false); stayAwake(); return true
     }
     /** Light the screen for something Muse has to say, unless only a button press may. */
     @Suppress("DEPRECATION")
@@ -234,6 +239,7 @@ class MainActivity : MuseActivity() {
     private fun followUpWindowLabel() = if (followUpWindowMinutes() == 2) "2 mins" else "15 mins"
     private fun screenTimeoutLabel() = when (val s = screenTimeoutSecs) {
         0 -> "Never"; 15, 30 -> "$s secs"; 60 -> "1 min"; 120 -> "2 mins"; else -> "${s / 60} mins" }
+    private var chatSync: Job? = null
     private var lockJob: Job? = null
     internal fun toggleRest(): Boolean {
         if (!simpleMode) return false
@@ -597,6 +603,7 @@ class MainActivity : MuseActivity() {
             screen.onOpenLink = { url -> openLink(url) }
             screen.onSpaces = { showSpaces() }
             screen.onChats = { showChats() }
+            screen.onWake = { wakeTouch() }
             SpaceFiles.link = { connection }
             // Settings with a few named values open a list of them all instead of stepping to the next on each tap.
             screen.settingsChoices = { title ->
@@ -1555,6 +1562,39 @@ class MainActivity : MuseActivity() {
         SpaceFiles.forget(this, slug)
     }
     /** The Spaces list, opened from the tray. It also looks through the recent chat for Spaces built elsewhere. */
+    /** Every 10s: tip-check each chat, refetch changed ones. The open chat is live on its subscription. */
+    private fun startChatSync(conn: MuseConnection) {
+        chatSync?.cancel()
+        chatSync = scope.launch {
+            val prefs = getSharedPreferences("chats", MODE_PRIVATE)
+            var first = true
+            while (connection === conn) {
+                val current = chatSession
+                for ((session, _) in knownChats()) {
+                    if (connection !== conn) return@launch
+                    runCatching {
+                        val tip = conn.chatTip(session)
+                        val key = "tip_" + session.ifBlank { "main" }
+                        if (tip > 0 && (first && session == current || tip != prefs.getLong(key, 0))) {
+                            val fresh = conn.chatTurns(session = session)
+                            if (fresh.isNotEmpty()) withContext(Dispatchers.Main) {
+                                if (session == chatSession) {
+                                    if (historyLoaded && !sending && activeTurn == null) { history.clear(); history.addAll(fresh); historyStore.save(history); renderConversation(); screen.jumpToLatest() }
+                                } else { historyStore.saveChat(session, fresh); if (!first) prefs.edit().putStringSet("unread", prefs.getStringSet("unread", emptySet()).orEmpty() + session).apply() }
+                            }
+                        }
+                        if (tip > 0) prefs.edit().putLong(key, tip).apply()
+                    }.onFailure { android.util.Log.i("MuseR1", "chat sync " + session.take(8) + " " + it.javaClass.simpleName) }
+                    delay(250)
+                }
+                first = false; delay(10_000)
+            }
+        }
+    }
+    private fun chatMeta(): Map<String, Pair<Boolean, Boolean>> = runCatching {
+        val rows = org.json.JSONArray(getSharedPreferences("chats", MODE_PRIVATE).getString("list", "[]"))
+        (0 until rows.length()).associate { rows.getJSONObject(it).let { o -> o.getString("session") to (o.optBoolean("pinned") to o.optBoolean("channel")) } }
+    }.getOrDefault(emptyMap())
     /** Chats: main plus side chats imported by scripts/import-hanabi-chats.py. The gadget route has no list. */
     private fun knownChats(): List<Pair<String, String>> {
         runCatching {
@@ -1562,10 +1602,13 @@ class MainActivity : MuseActivity() {
             if (file.exists()) {
                 val doc = org.json.JSONObject(file.readText()); val rows = doc.optJSONArray("chats") ?: org.json.JSONArray()
                 val prefs = getSharedPreferences("chats", MODE_PRIVATE)
-                val merged = LinkedHashMap<String, String>()
-                org.json.JSONArray(prefs.getString("list", "[]")).let { for (i in 0 until it.length()) it.getJSONObject(i).let { row -> merged[row.getString("session")] = row.getString("title") } }
-                for (i in 0 until rows.length()) rows.getJSONObject(i).let { if (dev.cameronpak.muser1.transport.SideChats.id.matches(it.getString("session"))) { merged[it.getString("session")] = it.getString("title"); historyStore.forget(it.getString("session")) } }
-                prefs.edit().putString("list", org.json.JSONArray().apply { merged.forEach { (s, t) -> put(org.json.JSONObject().put("session", s).put("title", t)) } }.toString()).apply()
+                // The import is the web sidebar, in web order: it replaces the list, local new chats follow.
+                val merged = LinkedHashMap<String, org.json.JSONObject>()
+                val unread = mutableSetOf<String>()
+                for (i in 0 until rows.length()) rows.getJSONObject(i).let { if (dev.cameronpak.muser1.transport.SideChats.id.matches(it.getString("session"))) { merged[it.getString("session")] = it; historyStore.forget(it.getString("session")); if (it.optBoolean("unread")) unread += it.getString("session") } }
+                org.json.JSONArray(prefs.getString("list", "[]")).let { for (i in 0 until it.length()) it.getJSONObject(i).let { row -> merged.putIfAbsent(row.getString("session"), row) } }
+                prefs.edit().putStringSet("unread", unread).apply()
+                prefs.edit().putString("list", org.json.JSONArray().apply { merged.values.forEach { put(it) } }.toString()).apply()
                 doc.optJSONObject("spaces")?.let { sp -> rememberSpaces(sp.keys().asSequence().map { it to sp.optString(it) }.toList(), front = false) }
                 file.delete()
             }
@@ -1584,7 +1627,7 @@ class MainActivity : MuseActivity() {
                     val f = if (session.isBlank()) java.io.File(noBackupFilesDir, "display-history.json") else java.io.File(java.io.File(noBackupFilesDir, "chats"), "$session.json")
                     decodeHistory(f.readText())
                 }.getOrDefault(emptyList())
-                Triple(session, title, turns.lastOrNull()?.let { it.answer.ifBlank { it.user.orEmpty() } }.orEmpty().replace(Regex("\\s+"), " ").take(60))
+                ChatSidebar.Chat(session, title, turns.lastOrNull()?.let { it.answer.ifBlank { it.user.orEmpty() } }.orEmpty().replace(Regex("\\s+"), " ").take(60), chatMeta()[session]?.first == true, chatMeta()[session]?.second == true, session in getSharedPreferences("chats", MODE_PRIVATE).getStringSet("unread", emptySet()).orEmpty())
             }
         }
         lateinit var bar: ChatSidebar
@@ -1602,6 +1645,7 @@ class MainActivity : MuseActivity() {
         historyStore.save(history)
         disconnect(); speech.stop(); sendJob?.cancel(); turn++; activeTurn = null
         chatSession = session; historyStore.use(session)
+        getSharedPreferences("chats", MODE_PRIVATE).apply { edit().putStringSet("unread", getStringSet("unread", emptySet()).orEmpty() - session).apply() }
         history.clear(); historyLoaded = false; screen.message.text = ""
         screen.flashPill(title, 3000)
         scope.launch { loadHistory(); historyLoad?.join(); screen.openAnswer() }
@@ -2551,12 +2595,7 @@ class MainActivity : MuseActivity() {
                 connected = true;connectedAt=android.os.SystemClock.elapsedRealtime();museAsleep=false;reconnectAttempt=0;reconnectJob?.cancel();reconnectJob=null
                 updateStatus("READY")
                 if (hasConversation) renderConversation() else { screen.clearNotice(); screen.showIdle() }
-                if (chatSession.isNotBlank()) scope.launch {
-                    val fresh = runCatching { current.chatTurns() }.onFailure { android.util.Log.i("MuseR1", "side chat history failed " + it.javaClass.simpleName) }.getOrDefault(emptyList())
-                    if (fresh.isNotEmpty() && connection === current && historyLoaded && !sending && activeTurn == null) {
-                        history.clear(); history.addAll(fresh); historyStore.save(history); renderConversation(); screen.jumpToLatest()
-                    }
-                }
+                startChatSync(current)
                 sendPendingPhoto()
                 noteRetry?.cancel(); noteRetry = scope.launch { delay(2500); sendWaitingNotes() }
                 // Local addition: pull the paired Muse's own avatar and show it.

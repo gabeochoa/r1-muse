@@ -397,9 +397,13 @@ class MuseConnection(
         return found.toList()
     }
 
-    internal suspend fun chatTurns(limit: Int = 200): List<dev.cameronpak.muser1.ConversationTurn> {
-        val rows = readHistory(null, limit).optJSONObject("result")?.optJSONArray("chat_events") ?: return emptyList()
-        val turns = SideChats.turns(rows, chatSession)
+    suspend fun chatTip(session: String): Long {
+        val rows = readHistory(null, 1, session).optJSONObject("result")?.optJSONArray("chat_events") ?: return 0
+        return (0 until rows.length()).maxOfOrNull { rows.optJSONObject(it)?.optLong("seq") ?: 0 } ?: 0
+    }
+    internal suspend fun chatTurns(limit: Int = 200, session: String = chatSession): List<dev.cameronpak.muser1.ConversationTurn> {
+        val rows = readHistory(null, limit, session).optJSONObject("result")?.optJSONArray("chat_events") ?: return emptyList()
+        val turns = SideChats.turns(rows, session)
         note("side chat rows=" + rows.length() + " turns=" + turns.size)
         return turns
     }
@@ -421,13 +425,13 @@ class MuseConnection(
         return found
     }
 
-    private suspend fun readHistory(after: Long?, limit: Int = 1): JSONObject {
+    private suspend fun readHistory(after: Long?, limit: Int = 1, session: String = chatSession): JSONObject {
         val completed = CompletableDeferred<Unit>()
         val id: Long
         val stream: Stream
         synchronized(lock) {
             // Follow the SDK's bounded history cursor, rather than fetching unrelated conversation history.
-            val path = "/chat/history?limit=$limit" + (after?.let { "&after_seq=$it" } ?: "") + (if (chatSession.isNotBlank()) "&session_id=" + java.net.URLEncoder.encode(chatSession, "UTF-8") else "")
+            val path = "/chat/history?limit=$limit" + (after?.let { "&after_seq=$it" } ?: "") + (if (session.isNotBlank()) "&session_id=" + java.net.URLEncoder.encode(session, "UTF-8") else "")
             id = start("GET", path, emptyList(), completed)
             stream = streams.getValue(id)
         }

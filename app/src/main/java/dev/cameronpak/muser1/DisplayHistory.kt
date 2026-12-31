@@ -74,9 +74,10 @@ internal class DisplayHistory(context: Context) {
         }
     }
 
-    fun save(turns: List<ConversationTurn>) {
+    fun save(turns: List<ConversationTurn>) = saveChat(chat, turns)
+    fun saveChat(session: String, turns: List<ConversationTurn>) {
         synchronized(lock) {
-            val session = chat; val text = encodeHistory(turns); latest[session] = text
+            val text = encodeHistory(turns); latest[session] = text
             check(writes.trySend(Triple(session, file(session), text)).isSuccess)
         }
     }

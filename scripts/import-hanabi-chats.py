@@ -27,7 +27,26 @@ with tempfile.TemporaryDirectory() as tmp:
         session = sessions.get(f.stem) or (f.stem[5:] if f.stem.startswith("muse-") and uuid.match(f.stem[5:]) else "")
         if not ok.match(session): continue
         docs.append((session, json.loads(f.read_text())))
-    docs.sort(key=lambda d: d[1].get("updated_at") or 0, reverse=True)
+    # Live web order + pins when a Hanabi checkout is named; else last-scraped order/state.
+    web = []
+    hanabi = os.environ.get("HANABI_DIR")
+    if hanabi:
+        sys.path.insert(0, str(Path(hanabi) / "scripts"))
+        import muse_bridge, run_muse
+        cfg = muse_bridge.Config(); proc = None
+        try:
+            if not muse_bridge.cdp_up(cfg): proc = run_muse.launch_chrome(cfg, headless=True)
+            with muse_bridge.browser_lock(cfg):
+                with muse_bridge.Browser(cfg) as b:
+                    b.threads()
+                    web = b.page.evaluate("""(() => {let sec='',out=[];let r=document.querySelector('[data-testid=hatch-thread-row]');let p=r;for(let i=0;i<6;i++)p=p.parentElement;for(let e of p.querySelectorAll('*')){if(e.children.length===0&&['Channels','Side chats'].includes(e.innerText))sec=e.innerText;if(e.dataset&&e.dataset.testid==='hatch-thread-row')out.push({title:e.querySelector('[title]')?.title||'',channel:sec==='Channels',pinned:!!e.querySelector('p svg'),unread:e.innerText.includes('Unread updates')})}return out})()""") or []
+        finally:
+            if proc: run_muse.stop(proc)
+        (home / ".config/hanabi/r1-web-order.json").write_text(json.dumps(web))
+    elif (home / ".config/hanabi/r1-web-order.json").exists():
+        web = json.loads((home / ".config/hanabi/r1-web-order.json").read_text())
+    by = {x["title"]: (i, x) for i, x in enumerate(web)}
+    docs.sort(key=lambda d: by.get(d[1].get("title"), (9999, {}))[0] if web else -(d[1].get("updated_at") or 0))
     for session, doc in docs:
         turns = []
         for m in (doc.get("messages") or [])[-100:]:
@@ -38,7 +57,8 @@ with tempfile.TemporaryDirectory() as tmp:
                 if not turns: turns.append({"translation_target": None, "user": None, "replies": []})
                 turns[-1]["replies"].append({"id": str(m.get("id") or len(turns[-1]["replies"])), "text": text})
         (out / "no_backup/chats" / (session + ".json")).write_text(json.dumps(turns))
-        chats.append({"session": session, "title": doc.get("title") or "Chat"})
+        x = by.get(doc.get("title"), (0, {}))[1]
+        chats.append({"session": session, "title": doc.get("title") or "Chat", "pinned": bool(x.get("pinned")), "channel": bool(x.get("channel")), "unread": bool(x.get("unread"))})
     (out / "no_backup/chats-import.json").write_text(json.dumps({"chats": chats, "spaces": state.get("spaces") or {}}))
     if not chats: sys.exit("No Hanabi Muse side chats found.")
     tar = out / "in.tar"
