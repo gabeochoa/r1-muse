@@ -1576,16 +1576,28 @@ class MainActivity : MuseActivity() {
         }.getOrDefault(listOf("" to "Main chat"))
     }
     private fun showChats() {
-        val chats = knownChats()
-        if (chats.size == 1) { screen.openAnswer(); return }
-        screen.showOverlay(SettingsPanel(this, AvatarSync.accentBright(this), {
-            chats.map { (session, title) -> SettingsRow("Chats", title, { if (session == chatSession) "Open" else "" }) {
-                screen.hideOverlay()
-                if (session == chatSession) screen.openAnswer() else switchChat(session, title)
-            } }
-        }, { screen.hideOverlay() }, "Chats"))
+        val chats = run {
+            val base = knownChats()
+            val keep = chatSession
+            base.map { (session, title) ->
+                val turns = if (session == keep) history else runCatching {
+                    val f = if (session.isBlank()) java.io.File(noBackupFilesDir, "display-history.json") else java.io.File(java.io.File(noBackupFilesDir, "chats"), "$session.json")
+                    decodeHistory(f.readText())
+                }.getOrDefault(emptyList())
+                Triple(session, title, turns.lastOrNull()?.let { it.answer.ifBlank { it.user.orEmpty() } }.orEmpty().replace(Regex("\\s+"), " ").take(60))
+            }
+        }
+        lateinit var bar: ChatSidebar
+        bar = ChatSidebar(this, chats, chatSession, connected, { session, title ->
+            if (session == chatSession) screen.openAnswer() else switchChat(session, title)
+        }, { switchChat(java.util.UUID.randomUUID().toString(), "New chat", remember = true) }, { showSpaces() }) { screen.hideOverlay(bar) }
+        screen.showDrawer(bar)
     }
-    private fun switchChat(session: String, title: String) {
+    private fun switchChat(session: String, title: String, remember: Boolean = false) {
+        if (remember) {
+            val prefs = getSharedPreferences("chats", MODE_PRIVATE); val rows = org.json.JSONArray(prefs.getString("list", "[]"))
+            prefs.edit().putString("list", org.json.JSONArray().apply { put(org.json.JSONObject().put("session", session).put("title", title)); for (i in 0 until rows.length()) put(rows.get(i)) }.toString()).apply()
+        }
         if (sending || recording || inCall) { screen.flashPill("Busy. Try again in a moment"); return }
         historyStore.save(history)
         disconnect(); speech.stop(); sendJob?.cancel(); turn++; activeTurn = null
@@ -2940,6 +2952,12 @@ class MainActivity : MuseActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        // Back never leaves Jolly: pages close, then the chat curtain opens.
+        if (::screen.isInitialized && screen.back()) return
+        if (simpleMode) showChats() else finish()
+    }
     private fun disconnect() {
         reconnectJob?.cancel();reconnectJob=null;reconnectAttempt=0
         continuous = false; resumeListening?.cancel(); sendJob?.cancel()

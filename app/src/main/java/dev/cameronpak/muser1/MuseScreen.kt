@@ -43,7 +43,7 @@ internal class MuseScreen(
     /** Pauses the avatar clip while nothing can be seen, and starts it again. */
     fun restVideo(resting: Boolean) { avatarVideo.resting = resting }
     fun shapeVideo() {
-        avatarVideo.radius = if (simple && paleBackdrop) context.getSharedPreferences("gadget_ui", Context.MODE_PRIVATE).getInt("avatar_shape", 50).coerceIn(0, 50) / 100f else if (inCorner) .5f else .24f
+        avatarVideo.radius = if (simple && paleBackdrop) context.getSharedPreferences("gadget_ui", Context.MODE_PRIVATE).getInt("avatar_shape", 50).coerceIn(0, 50) / 100f else if (inCorner) .20f else .24f
         avatarVideo.cut = if (simple && paleBackdrop) cut else 0f
         avatarVideo.clipToOutline = !simple || paleBackdrop || inCorner
         requestLayout()
@@ -72,6 +72,14 @@ internal class MuseScreen(
         view.animate().alpha(1f).translationY(0f).setDuration(240).setInterpolator(android.view.animation.OvershootInterpolator(1.3f)).start()
     }
     fun hideOverlay() { overlay?.let { removeView(it) }; overlay = null; musicCard = null }
+    fun showDrawer(view: View) { hideOverlay(); closeTray(); overlay = view; addView(view, indexOfChild(volume)); requestLayout() }
+    fun hasOverlay() = overlay != null
+    fun back(): Boolean {
+        (overlay as? ChatSidebar)?.let { it.close(); return true }
+        if (overlay != null) { hideOverlay(); return true }
+        if (page >= 1) { setPage(0); return true }
+        return false
+    }
     /** Puts `view` away if it is the page now shown; leaves any other page alone. */
     fun hideOverlay(view: View) { if (overlay === view) hideOverlay() }
     /** What is playing on the device; drives the small now-playing pill and the player card. */
@@ -174,7 +182,7 @@ internal class MuseScreen(
     /** Conversation style (Settings > Appearance > Conversation). Charm: centred bubbles, the Muse small at the bottom centre. Sides: bubbles left and right, the Muse in the top right corner. */
     private var sides = false
     fun readChatStyle() {
-        sides = simple && context.getSharedPreferences("gadget_ui", Context.MODE_PRIVATE).getString("chat_style", "charm") == "sides"
+        sides = simple && context.getSharedPreferences("gadget_ui", Context.MODE_PRIVATE).getString("chat_style", "sides") == "sides"
         styleConversation(); requestLayout(); invalidate()
     }
     private var lastPet = 0L
@@ -445,7 +453,9 @@ internal class MuseScreen(
         override fun onFling(start: MotionEvent?, end: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
             if (!simple || start == null || page >= 1) return false // those pages have their own back buttons
             val dx = end.x - start.x; val dy = end.y - start.y
+            if (start.x < dp(30) && dx > dp(55) && kotlin.math.abs(dx) > 1.5f * kotlin.math.abs(dy)) { onChats(); return true }
             if (page == 0) {
+                if (dx > dp(90) && kotlin.math.abs(dx) > 2 * kotlin.math.abs(dy)) { onChats(); return true }
                 // Swipe up from the lower half for the controls, down to put them away.
                 if (kotlin.math.abs(dy) < dp(60) || kotlin.math.abs(dy) < 1.5f * kotlin.math.abs(dx)) return false
                 if (dy < 0 && start.y > height * .45f && !hasOptions) { openTray(); return true }
@@ -961,6 +971,7 @@ internal class MuseScreen(
     private var followingLatest = true
 
     internal fun scrollConversation(direction: Int, move: Boolean): Boolean {
+        (overlay as? ChatSidebar)?.let { return if (move) it.wheel(direction) else true }
         if (!conversation || !scroll.isShown) return false
         if (move) {
             scroll.requestFocus()

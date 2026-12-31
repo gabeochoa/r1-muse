@@ -263,6 +263,7 @@ class MuseConnection(
     private var handshake: NoiseHandshake? = null
     private var noise: NoiseCipherPair? = null
     private var subscription = 0L
+    private var freshSide = false
     private fun subBody() = (if (chatSession.isBlank()) JSONObject() else JSONObject().put("session_id", chatSession)).toString().toByteArray()
     private var closed = false
     private val replies = ReplyTracker(onUserTranscript, onReply).also { it.onOutside = onOutside; it.onCallUser = onCallUser; it.onCall = onCall;it.onOptions = onOptions; it.onActivity = onActivity; it.onImages = onImages; it.onExtra = onExtra; it.log = { line -> note(line) } }
@@ -468,7 +469,7 @@ class MuseConnection(
         val completed = CompletableDeferred<Unit>()
         val id: Long
         synchronized(lock) {
-            check(!closed && (noise != null || tunnel != null) && subscription != 0L && ready.isCompleted && !ready.isCancelled)
+            check(!closed && (noise != null || tunnel != null) && (subscription != 0L || freshSide) && ready.isCompleted && !ready.isCancelled)
             transcriptAfterSeq = afterSeq ?: replies.lastSeq
             replies.begin()
             id = start("POST", "/chat/stream", listOf(Header("content-type", "application/json")), completed, end = false)
@@ -487,6 +488,11 @@ class MuseConnection(
                 replies.cancel()
             }
             throw error
+        }
+        if (freshSide) {
+            val opened = CompletableDeferred<Unit>()
+            synchronized(lock) { subscription = start("POST", "/chat/subscribe", listOf(Header("content-type", "application/json"), Header("accept", "application/x-ndjson")), opened, subBody()); freshSide = false }
+            runCatching { withTimeout(10_000) { opened.await() } }
         }
         return synchronized(lock) { replies.userMessageId }
     }
@@ -783,6 +789,8 @@ class MuseConnection(
         streams.remove(id)
         stream.result?.let { it.complete(GadgetResponse(stream.status, stream.headers, stream.body.toByteArray())); return }
         if (stream.status !in 200..299) {
+            // A side chat Muse hasn't made 404s its subscription; the first message creates it (SDK service.py).
+            if (id == subscription && chatSession.isNotBlank() && stream.status == 404) { freshSide = true; subscription = 0; stream.complete?.complete(Unit); return }
             stream.complete?.completeExceptionally(IllegalStateException("Muse request failed (HTTP ${stream.status})"))
             if (id == subscription) { fail(); return }
             return
