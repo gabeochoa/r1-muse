@@ -61,7 +61,7 @@ internal class ChatSidebar(context: Context, private val chats: List<Chat>, priv
             text = if (muse) "Spaces" else if (connected) "SPACES  ›      TURN TO TUNE" else "SPACES · OFFLINE"; textSize = if (muse) 16f else 13f; if (!muse) typeface = Typeface.MONOSPACE; setTextColor(if (muse) ink else Color.rgb(255,106,42)); gravity = Gravity.CENTER_VERTICAL; setPadding(dp(20), 0, 0, 0)
             setOnClickListener { close(onSpaces) }
         }, LinearLayout.LayoutParams(-1, dp(48)))
-        fill("")
+        fill(""); scroll.post { scroll.scrollTo(0, maxOf(0, (picked - 2) * dp(46))) }
         addView(scrim, LayoutParams(-1, -1)); addView(panel, LayoutParams(panelWidth, -1))
         if (!muse) AvatarSync.still(context)?.let { still -> BitmapFactory.decodeFile(still.path)?.let { src ->
             val w = (src.width * .52f).toInt(); val face = android.graphics.Bitmap.createBitmap(src, (src.width - w) / 2, (src.height * .04f).toInt(), w, w)
@@ -109,7 +109,7 @@ internal class ChatSidebar(context: Context, private val chats: List<Chat>, priv
                 typeface = Typeface.create(if (muse) Typeface.DEFAULT else Typeface.MONOSPACE, if (chat.unread || chat.session == current) Typeface.BOLD else Typeface.NORMAL)
             }, LinearLayout.LayoutParams(0, -2, 1f))
             if (chat.unread) row.addView(View(context).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.rgb(232, 74, 60)) } }, LinearLayout.LayoutParams(dp(8), dp(8)))
-            rows.addView(row, LinearLayout.LayoutParams(-1, dp(if (muse) 42 else 52)).apply { setMargins(dp(8), if (muse) 0 else -dp(5), dp(8), 0) })
+            rows.addView(row, LinearLayout.LayoutParams(-1, dp(if (muse) 42 else 52)).apply { setMargins(dp(8), 0, dp(8), if (muse) 0 else -dp(5)) })
         }
     }
 

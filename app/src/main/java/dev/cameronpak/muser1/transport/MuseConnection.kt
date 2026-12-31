@@ -401,7 +401,7 @@ class MuseConnection(
         val rows = readHistory(null, 1, session).optJSONObject("result")?.optJSONArray("chat_events") ?: return 0
         return (0 until rows.length()).maxOfOrNull { rows.optJSONObject(it)?.optLong("seq") ?: 0 } ?: 0
     }
-    internal suspend fun chatTurns(limit: Int = 200, session: String = chatSession): List<dev.cameronpak.muser1.ConversationTurn> {
+    internal suspend fun chatTurns(limit: Int = 50, session: String = chatSession): List<dev.cameronpak.muser1.ConversationTurn> {
         val rows = readHistory(null, limit, session).optJSONObject("result")?.optJSONArray("chat_events") ?: return emptyList()
         val turns = SideChats.turns(rows, session)
         note("side chat rows=" + rows.length() + " turns=" + turns.size)
