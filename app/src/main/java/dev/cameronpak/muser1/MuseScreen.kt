@@ -137,6 +137,13 @@ internal class MuseScreen(
     /** Locked, as on the Charm: the Muse stands back, a little dim, under a small padlock; touches do nothing. */
     private var darkView: View? = null
     var onWake: () -> Unit = {}
+    var onCall: () -> Unit = {}
+    val callButton = android.widget.ImageButton(context).apply {
+        setImageResource(R.drawable.ic_call); contentDescription = "Call on this chat"; visibility = View.GONE
+        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.WHITE); setStroke(1, Color.rgb(229, 225, 218)) }
+        imageTintList = android.content.res.ColorStateList.valueOf(Color.rgb(32, 24, 28)); setPadding(dp(11), dp(11), dp(11), dp(11)); elevation = dp(3).toFloat()
+        setOnClickListener { onCall() }
+    }
     fun setDark(on: Boolean) {
         if (on == (darkView != null)) return
         if (on) { darkView = View(context).apply { setBackgroundColor(Color.BLACK); isClickable = true; setOnTouchListener { _, e -> if (e.actionMasked == MotionEvent.ACTION_DOWN) onWake(); true } }; addView(darkView) }
@@ -1347,6 +1354,7 @@ internal class MuseScreen(
         addView(optionsBox)
         addView(clearHistory)
         addView(latest)
+        addView(callButton)
         addView(volume)
         refreshDisplayLanguage()
         showIdle()
@@ -1748,7 +1756,8 @@ internal class MuseScreen(
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (darkView != null) return super.dispatchTouchEvent(event)
-        if (locked) { if (event.actionMasked == MotionEvent.ACTION_DOWN) onActivity(); return true }
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) onActivity()
+        if (locked) return true
         if (overlay != null) return super.dispatchTouchEvent(event)
         if (page == 0 && !musicPill.isEmpty) {
             if (event.actionMasked == MotionEvent.ACTION_DOWN) { musicDown = musicPill.contains(event.x, event.y); musicDownX = event.x; musicDownY = event.y }
@@ -1835,6 +1844,7 @@ internal class MuseScreen(
         latest.measure(exact(dp(48)), exact(dp(48)))
         if (pictureView.parent != null) pictureView.measure(exact(w), exact(h))
         volume.measure(exact(w), exact(h))
+        callButton.measure(exact(dp(42)), exact(dp(42)))
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
@@ -1864,6 +1874,8 @@ internal class MuseScreen(
         caption.layout((width - caption.measuredWidth) / 2, captionTop, (width + caption.measuredWidth) / 2, captionTop + caption.measuredHeight)
         overlay?.layout(0, 0, width, height)
         darkView?.layout(0, 0, width, height)
+        callButton.visibility = if (simple && readerOpen) View.VISIBLE else View.GONE
+        callButton.layout(avatarLeft - dp(52), dp(16), avatarLeft - dp(10), dp(58))
         if (toys.parent != null) toys.layout(0, 0, width, height)
         if (pictureView.parent != null) pictureView.layout(0, 0, width, height)
         if (settingsPanel.parent != null) settingsPanel.layout(0, 0, width, height)

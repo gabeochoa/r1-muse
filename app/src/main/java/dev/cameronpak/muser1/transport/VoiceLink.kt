@@ -212,7 +212,7 @@ internal class VoiceLink(private val client: OkHttpClient, private val vmId: Str
      * the microphone sends silence, so Muse does not hear itself through the speaker. Muse decides where a
      * spoken turn ends. Returns why the call ended. Call on a thread that may block.
      */
-    suspend fun call(deviceId: String, audio: Audio, onState: (String) -> Unit, onWords: (String) -> Unit): String {
+    suspend fun call(deviceId: String, audio: Audio, threadId: String = "", onState: (String) -> Unit, onWords: (String) -> Unit): String {
         val callId = java.util.UUID.randomUUID().toString()
         val started = java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC)
         val stamp = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSxxx")
@@ -222,7 +222,7 @@ internal class VoiceLink(private val client: OkHttpClient, private val vmId: Str
             val (id, stream) = begin("POST", "/voice/realtime?call_id=$callId", "application/x-ndjson; charset=utf-8", byteArrayOf(), false)
             admitted = true
             line(id, JSONObject().put("type", "hatch.voice.call.start").put("call_id", callId).put("device_id", deviceId)
-                .put("call_media_type", "audio").put("proactive_greeting_enabled", false))
+                .put("call_media_type", "audio").put("proactive_greeting_enabled", false).also { if (threadId.isNotBlank()) it.put("thread_id", threadId) })
             line(id, JSONObject().put("type", "hatch.voice.capability.offer").put("end_call_stop", 1))
             val status = withTimeoutOrNull(35_000) { stream.head.await() }
             if (status == null || status !in 200..299) return "refused_${status ?: "timeout"}".also { reason = it }

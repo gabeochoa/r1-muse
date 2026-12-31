@@ -240,6 +240,18 @@ class MainActivity : MuseActivity() {
     private fun screenTimeoutLabel() = when (val s = screenTimeoutSecs) {
         0 -> "Never"; 15, 30 -> "$s secs"; 60 -> "1 min"; 120 -> "2 mins"; else -> "${s / 60} mins" }
     private var chatSync: Job? = null
+    private var webSync: Job? = null
+    private var webView: android.webkit.WebView? = null
+    private fun startWebSync() {
+        if (webSync?.isActive == true) return
+        webSync = scope.launch {
+            val web = webView ?: WebChats.web(this@MainActivity).also {
+                webView = it; it.alpha = 0f; it.isClickable = false; it.isFocusable = false
+                (window.decorView as android.widget.FrameLayout).addView(it, 0, android.widget.FrameLayout.LayoutParams(480, 640))
+            }
+            while (true) { runCatching { WebChats.sync(this@MainActivity, web) }; delay(10_000) }
+        }
+    }
     private var lockJob: Job? = null
     internal fun toggleRest(): Boolean {
         if (!simpleMode) return false
@@ -604,6 +616,7 @@ class MainActivity : MuseActivity() {
             screen.onSpaces = { showSpaces() }
             screen.onChats = { showChats() }
             screen.onWake = { wakeTouch() }
+            screen.onCall = { if (chatSession.isBlank()) startVideoCall() else startCall() }
             SpaceFiles.link = { connection }
             // Settings with a few named values open a list of them all instead of stepping to the next on each tap.
             screen.settingsChoices = { title ->
@@ -629,6 +642,7 @@ class MainActivity : MuseActivity() {
                     SettingsRow("Device", "Follow-up window", { followUpWindowLabel() }) {
                         val steps = intArrayOf(15, 2); val at = steps.indexOf(followUpWindowMinutes())
                         getSharedPreferences("reply_options", MODE_PRIVATE).edit().putInt("followup_window", steps[(at + 1).mod(steps.size)]).apply() },
+                    SettingsRow("Agent", "Sync web chats", { "Pins and order" }) { startActivity(Intent(this@MainActivity, WebChatsActivity::class.java)) },
                     SettingsRow("Device", "Wi-Fi and system") { leftForCamera = true; startActivity(Intent(Settings.ACTION_SETTINGS)) },
                     SettingsRow("Appearance", "Theme", { if (AvatarSync.chosenColor(this) == null) "Muse's colour" else "Custom" }) {
                         screen.showOverlay(ThemePicker(this, AvatarSync.ownColor(this), AvatarSync.chosenColor(this)) { picked ->
@@ -1639,7 +1653,7 @@ class MainActivity : MuseActivity() {
     private fun switchChat(session: String, title: String, remember: Boolean = false) {
         if (remember) {
             val prefs = getSharedPreferences("chats", MODE_PRIVATE); val rows = org.json.JSONArray(prefs.getString("list", "[]"))
-            prefs.edit().putString("list", org.json.JSONArray().apply { put(org.json.JSONObject().put("session", session).put("title", title)); for (i in 0 until rows.length()) put(rows.get(i)) }.toString()).apply()
+            prefs.edit().putString("list", org.json.JSONArray().apply { put(org.json.JSONObject().put("session", session).put("title", title).put("local", true)); for (i in 0 until rows.length()) put(rows.get(i)) }.toString()).apply()
         }
         if (sending || recording || inCall) { screen.flashPill("Busy. Try again in a moment"); return }
         historyStore.save(history)
@@ -2343,7 +2357,7 @@ class MainActivity : MuseActivity() {
                     if (!audio.ready) return@withContext "audio_unavailable"
                     audio.start()
                     screen.voiceLevels = { floatArrayOf(audio.micLevel, audio.speakerLevel) }
-                    voice.call(link.deviceId, audio,
+                    voice.call(link.deviceId, audio, chatSession,
                         onState = { state -> runOnUiThread {
                             // The screen shows a call with the states it already has: the listening badge, the speaking Muse, and rest.
                             when (state) {
@@ -2595,7 +2609,7 @@ class MainActivity : MuseActivity() {
                 connected = true;connectedAt=android.os.SystemClock.elapsedRealtime();museAsleep=false;reconnectAttempt=0;reconnectJob?.cancel();reconnectJob=null
                 updateStatus("READY")
                 if (hasConversation) renderConversation() else { screen.clearNotice(); screen.showIdle() }
-                startChatSync(current)
+                startChatSync(current); startWebSync()
                 sendPendingPhoto()
                 noteRetry?.cancel(); noteRetry = scope.launch { delay(2500); sendWaitingNotes() }
                 // Local addition: pull the paired Muse's own avatar and show it.
