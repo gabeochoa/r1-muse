@@ -2974,6 +2974,7 @@ class MainActivity : MuseActivity() {
         lastInteraction=android.os.SystemClock.elapsedRealtime()
         if (!hasWindowFocus() || clockDialog != null || composer?.isShowing == true ||
             quickDialog?.isShowing == true || controls?.isShowing == true) return false
+        if (event.keyCode in intArrayOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER)) return event.action != KeyEvent.ACTION_DOWN || screen.pickChat()
         if (event.keyCode !in intArrayOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN)) return false
         return screen.scrollConversation(if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP) -1 else 1,
             event.action == KeyEvent.ACTION_DOWN)
