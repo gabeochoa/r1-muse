@@ -985,6 +985,7 @@ internal class MuseScreen(
     private var readingPaused = false
     private var followingLatest = true
 
+    internal fun sidebarOpen() = overlay is ChatSidebar
     internal fun pickChat() = (overlay as? ChatSidebar)?.pick() ?: false
     internal fun scrollConversation(direction: Int, move: Boolean): Boolean {
         (overlay as? ChatSidebar)?.let { return if (move) it.wheel(direction) else true }

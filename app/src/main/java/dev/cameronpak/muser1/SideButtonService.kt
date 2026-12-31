@@ -61,6 +61,11 @@ class SideButtonService : AccessibilityService() {
         }
         if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
             // Consume before ViewRootImpl can leave touch mode or focus a background control.
+            val homeFirst = MainActivity.foreground
+            if (power.isInteractive && !locked && homeFirst?.sidebarOpen() == true) {
+                if (event.action == KeyEvent.ACTION_DOWN && pressedActivity != null) { handler.removeCallbacks(hold); handle(gesture.wheel()) }
+                homeFirst.conversationWheel(event); return true
+            }
             if (event.action == KeyEvent.ACTION_DOWN && onWheel(
                     if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP) 1 else -1)) {
                 volumeKeys[event.keyCode] = event.downTime
@@ -125,6 +130,7 @@ class SideButtonService : AccessibilityService() {
             SideButtonGesture.Action.LOCK -> {
                 // Local addition: during a call one press hangs up.
                 if (MainActivity.foreground?.sideButtonEndsCall() == true) return
+                if (MainActivity.foreground?.pickChat() == true) return
                 // Local addition: two presses in quick succession call Muse. So one press waits a moment to see
                 // whether a second follows, and only then does what one press does.
                 val app = MainActivity.foreground

@@ -2972,6 +2972,8 @@ class MainActivity : MuseActivity() {
         }
     }
 
+    internal fun sidebarOpen() = ::screen.isInitialized && screen.sidebarOpen()
+    internal fun pickChat() = ::screen.isInitialized && screen.pickChat()
     internal fun conversationWheel(event: KeyEvent): Boolean {
         lastInteraction=android.os.SystemClock.elapsedRealtime()
         if (!hasWindowFocus() || clockDialog != null || composer?.isShowing == true ||
