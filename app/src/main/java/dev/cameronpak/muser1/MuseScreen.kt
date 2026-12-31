@@ -140,7 +140,7 @@ internal class MuseScreen(
     var onCall: () -> Unit = {}
     val callButton = android.widget.ImageButton(context).apply {
         setImageResource(R.drawable.ic_call); contentDescription = "Call on this chat"; visibility = View.GONE
-        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.WHITE); setStroke(1, Color.rgb(229, 225, 218)) }
+        background = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(Color.WHITE); setStroke(1, Color.rgb(229, 225, 218)) }
         imageTintList = android.content.res.ColorStateList.valueOf(Color.rgb(32, 24, 28)); setPadding(dp(11), dp(11), dp(11), dp(11)); elevation = dp(3).toFloat()
         setOnClickListener { onCall() }
     }
