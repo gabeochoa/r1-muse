@@ -51,6 +51,7 @@ internal class CallAudio(private val rate: Int = 24000) : VoiceLink.Audio {
         } catch (_: Exception) {}
     }, "muse-call-playback")
 
+    init { WakeWord.micUsers.incrementAndGet() }
     /** False when the microphone or speaker could not be opened. */
     val ready get() = record.state == AudioRecord.STATE_INITIALIZED && track.state == AudioTrack.STATE_INITIALIZED
 
@@ -73,7 +74,7 @@ internal class CallAudio(private val rate: Int = 24000) : VoiceLink.Audio {
     override fun flush() { queue.clear(); speakerLevel = 0f; runCatching { track.pause(); track.flush(); if (open) track.play() } }
     fun close() {
         if (!open) return
-        open = false; queue.clear(); queue.offer(ByteArray(0))
+        open = false; WakeWord.micUsers.decrementAndGet(); queue.clear(); queue.offer(ByteArray(0))
         runCatching { record.stop() }; record.release()
         runCatching { track.stop() }; track.release()
     }

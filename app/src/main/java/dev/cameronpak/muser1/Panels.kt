@@ -229,7 +229,7 @@ internal class VoiceNotes(context: Context) : View(context) {
         } catch (_: Exception) { null }
         if (audio == null || audio.state != AudioRecord.STATE_INITIALIZED) { audio?.release(); return }
         synchronized(pcm) { pcm.reset() }
-        recorder = audio; audio.startRecording(); active.set(true); started = android.os.SystemClock.uptimeMillis()
+        recorder = audio; audio.startRecording(); active.set(true); WakeWord.micUsers.incrementAndGet(); started = android.os.SystemClock.uptimeMillis()
         thread = Thread({
             val buffer = ByteArray(size)
             try {
@@ -251,6 +251,7 @@ internal class VoiceNotes(context: Context) : View(context) {
 
     fun stop(send: Boolean) {
         if (!active.getAndSet(false)) return
+        WakeWord.micUsers.decrementAndGet()
         try { recorder?.stop() } catch (_: Exception) {}
         thread?.join(1500)
         recorder?.release(); recorder = null; thread = null

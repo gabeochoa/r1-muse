@@ -37,7 +37,7 @@ internal class VoiceRecorder(private val onLimit: () -> Unit, private val onErro
         pcm.reset(); recorder = audio
         try { audio.startRecording() }
         catch (error: Exception) { audio.release(); recorder = null; throw error }
-        active.set(true)
+        active.set(true); WakeWord.micUsers.incrementAndGet()
         thread = Thread({
             val buffer = ByteArray(size)
             try {
@@ -53,7 +53,7 @@ internal class VoiceRecorder(private val onLimit: () -> Unit, private val onErro
     }
 
     fun finish(): ByteArray? {
-        active.set(false)
+        if (active.getAndSet(false)) WakeWord.micUsers.decrementAndGet()
         try { recorder?.stop() } catch (_: Exception) {}
         thread?.join(2000)
         recorder?.release(); recorder = null; thread = null

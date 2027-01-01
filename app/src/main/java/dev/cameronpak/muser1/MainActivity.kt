@@ -798,6 +798,8 @@ class MainActivity : MuseActivity() {
                             .setNegativeButton("Close", null)
                             .setPositiveButton("Clear") { _, _ -> unhandled.edit().clear().apply(); screen.refreshSettings() }.show() },
                     SettingsRow("Agent", "Live call", { if (inCall) "On a call. Tap to end" else if (gadgetReady && (!connected || connection?.viaTunnel == true)) "Needs Wi-Fi. Not available over the phone link" else "Tap, or double press the side button" }) { if (inCall) endCall() else startVideoCall() },
+                    SettingsRow("Agent", "Wake word", { when (WakeWordService.mode(this@MainActivity)) { WakeWordService.OFF -> "Off"; WakeWordService.ALWAYS -> "Always (uses battery)"; else -> "While charging" } }) {
+                        ui.edit().putInt("wake_word", (WakeWordService.mode(this@MainActivity) + 1) % 3).apply(); WakeWordService.sync(this@MainActivity) },
                     SettingsRow("Agent", "Phone link", { phoneLinkLabel() }) { togglePhoneLink() },
                     SettingsRow("Agent", "Android RPA bonding", { androidRpaBondingLabel() }) { toggleAndroidRpaBonding() },
                     SettingsRow("Agent", "Reconnect to Muse", { if (connected) "Connected" else "Offline" }) { disconnect(); connect() },
@@ -928,6 +930,8 @@ class MainActivity : MuseActivity() {
 
     override fun onNewIntent(next:Intent) {
         super.onNewIntent(next);setIntent(next)
+        if (next.getBooleanExtra("wake_call", false)) { wakeCall(); return }
+        if (BuildConfig.DEBUG && next.getStringExtra("r1_test") == "wakeword") { WakeWord.testClip = java.io.File(filesDir, "wake-test.wav"); return }
         // Local test hook: adb shell am start -n …/.MainActivity --es r1_test tumble|celebrate|wake
         if (BuildConfig.DEBUG) when (next.getStringExtra("r1_test")) { "gadget" -> { startGadgetLink(); return }; "gadget_fresh" -> { startGadgetLink(fresh = true); return }; "classic_fresh" -> { startClassicFresh(); return }; "gadget_stop" -> { pairing?.close(); pairing = null; stopPhoneLink(); return } }
         when (next.getStringExtra("r1_test")) { "work" -> { screen.setWorking(true); screen.activityNote = next.getStringExtra("text").orEmpty(); screen.postDelayed({ screen.setWorking(false); screen.activityNote = "" }, 9000) }; "lock" -> screen.postDelayed({ toggleRest() }, 1200); "music" -> screen.music.fake("River Flows in You", "Brooklyn Duo", AvatarSync.still(this)?.let { android.graphics.BitmapFactory.decodeFile(it.path) }); "musiccard" -> screen.openMusic(); "bluetooth" -> openBluetooth(); "apps" -> openApps(); "weather" -> showAnswerCard("weather", org.json.JSONObject().put("condition", next.getStringExtra("text") ?: "Cloudy").put("temperature", 42).put("location", "Sample City").put("rain_percent", 2).put("wind", "NW 4 mph").put("night", next.getIntExtra("n", 0) == 1), "t" + System.currentTimeMillis()); "score" -> showAnswerCard("score", org.json.JSONObject().put("league", "NBA").put("status", "Final").put("away_team", "BOS").put("away_score", 105).put("home_team", "CHA").put("home_score", 99), "t" + System.currentTimeMillis()); "briefing" -> showAnswerCard("card", org.json.JSONObject().put("label", "TONIGHT").put("title", "Christmas parade").put("body", "Starts at 7 on Main Street. Roads close from 6. Park at the school lot."), "t" + System.currentTimeMillis()); "timer" -> { android.util.Log.i("MuseR1", "timer test: exact=" + LocalClock.exact(this)); if (LocalClock.exact(this)) { LocalClock.add(this, ClockCommand("timer", seconds = next.getIntExtra("n", 8).toLong(), title = "Test")); watchClock() } }; "alarm" -> screen.showOverlay(AlarmCard(this, { screen.hideOverlay() }, { screen.hideOverlay() }).apply { title = "Alarm 1"; time = "04:47" }); "theme" -> screen.showOverlay(ThemePicker(this, AvatarSync.ownColor(this), AvatarSync.chosenColor(this)) { screen.hideOverlay() }); "tumble" -> screen.tumble(); "celebrate" -> screen.celebrate(); "wake" -> screen.wake(); "tray" -> screen.openTray(); "options" -> screen.showOptions(listOf("Mar 12-16, 4 nights", "Mar 12-17, 5 nights", "Let it lapse")) { index -> android.util.Log.i("MuseR1", "test option picked $index") }; "rest" -> screen.postDelayed({ toggleRest() }, 1500); "pill" -> screen.flashPill("Device hot", 6000); "peek" -> connection?.let { c -> scope.launch(Dispatchers.IO) { val at = next.getStringExtra("path").orEmpty(); if (at.startsWith("workspace/ts-spaces/")) { val b = runCatching { c.file(at, 2 * 1024 * 1024) }.getOrNull(); (String(b ?: ByteArray(0)).take(6000)).chunked(3000).forEach { android.util.Log.i("MuseR1", "peek ${b?.size}: $it") } } } }; "shape" -> connection?.let { c -> scope.launch(Dispatchers.IO) { runCatching { c.debugShape(next.getIntExtra("n", 10)) }.onFailure { android.util.Log.i("MuseR1", "shape failed " + it) } } }; "cards" -> connection?.let { c -> scope.launch(Dispatchers.IO) { runCatching { c.replayCards(next.getIntExtra("n", 60)) }.onFailure { android.util.Log.i("MuseR1", "cards failed " + it) } } }; "pics" -> connection?.let { c -> scope.launch { val paths = runCatching { withContext(Dispatchers.IO) { c.recentImagePaths() } }.getOrDefault(emptyList()); android.util.Log.i("MuseR1", "pics: " + paths.size); if (paths.isNotEmpty()) receiveImages("test-" + System.currentTimeMillis(), paths) } }; "outside" -> next.getStringExtra("text")?.let { receiveOutside("test-" + System.currentTimeMillis(), it, true) }; "say" -> next.getStringExtra("text")?.let { sendTypedMessage(it, plainConversation = true) }; "news" -> receiveOutside("test-" + System.currentTimeMillis(), "Flight to Rome just got cheaper. Ready to book?", true)}
@@ -2033,7 +2037,7 @@ class MainActivity : MuseActivity() {
         foreground = this
         NetworkStatusView.viaPhone = { connected && connection?.viaTunnel == true }
         ControlTray.linkKind = { if (connected && connection?.viaTunnel == true) 2 else if (ownNetwork()) 1 else if (gadgetReady) 2 else 0 }
-        resumePhoneLink()
+        resumePhoneLink(); if (simpleMode && !BuildConfig.DEMO) WakeWordService.sync(this)
         if (::screen.isInitialized) { screen.restVideo(false); lockJob?.cancel(); screen.setLocked(false); screen.music.start(); watchClock()
             if (bluetoothPage.view.isAttachedToWindow) bluetoothPage.start() }
         if (::screen.isInitialized && wokeFromStop) { wokeFromStop = false; screen.postDelayed({ screen.wake() }, 400) }
@@ -2405,6 +2409,26 @@ class MainActivity : MuseActivity() {
             addView(hangUp, android.widget.LinearLayout.LayoutParams(dp(44), dp(44)))
         }
     }
+    private var ringJob: Job? = null
+    /** The Muse's name was heard: ring until the call is through. The link may still be coming back after a sleep. */
+    private fun wakeCall() {
+        if (inCall || recording || sending || speech.hasPlayback || pairing != null || ringJob?.isActive == true) return
+        stayAwake()
+        ringJob = scope.launch {
+            val tone = runCatching { android.media.ToneGenerator(AudioManager.STREAM_MUSIC, 70) }.getOrNull()
+            try {
+                tone?.startTone(android.media.ToneGenerator.TONE_SUP_RINGTONE)
+                val until = android.os.SystemClock.elapsedRealtime() + 20_000
+                while (!connected || connection?.viaTunnel == true || foreground !== this@MainActivity) {
+                    if (android.os.SystemClock.elapsedRealtime() > until) { screen.flashPill("Couldn't reach Muse", 4000); return@launch }
+                    stayAwake(); delay(250)
+                }
+                startVideoCall()
+                delay(1500) // the call starts once its picture has somewhere to go
+                while (inCall && android.os.SystemClock.elapsedRealtime() < until) delay(100)
+            } finally { tone?.stopTone(); tone?.release() }
+        }
+    }
     private fun startCall() {
         val link = connection
         when {
@@ -2435,7 +2459,7 @@ class MainActivity : MuseActivity() {
                         onState = { state -> runOnUiThread {
                             // The screen shows a call with the states it already has: the listening badge, the speaking Muse, and rest.
                             when (state) {
-                                "connected" -> { screen.flashPill("On a call. Speak", 5000); screen.refreshSettings() }
+                                "connected" -> { ringJob?.cancel(); screen.flashPill("On a call. Speak", 5000); screen.refreshSettings() }
                                 "listening" -> updateStatus("LISTENING")
                                 "speaking" -> updateStatus("MUSE IS SPEAKING")
                                 else -> updateStatus("READY")
@@ -2524,7 +2548,7 @@ class MainActivity : MuseActivity() {
             override fun onSurfaceTextureDestroyed(texture: android.graphics.SurfaceTexture): Boolean { android.util.Log.i("MuseR1", "video call: surface gone"); endCall(); return true }
             // The first picture is on screen: the line of text has done its job.
             override fun onSurfaceTextureUpdated(texture: android.graphics.SurfaceTexture) {
-                if (note.visibility == View.VISIBLE) { note.visibility = View.GONE; callScreen.setBackgroundColor(android.graphics.Color.WHITE); pictureAt = android.os.SystemClock.elapsedRealtime(); tick.run() }
+                if (note.visibility == View.VISIBLE) { ringJob?.cancel(); note.visibility = View.GONE; callScreen.setBackgroundColor(android.graphics.Color.WHITE); pictureAt = android.os.SystemClock.elapsedRealtime(); tick.run() }
             }
         }
         screen.showOverlay(callScreen)

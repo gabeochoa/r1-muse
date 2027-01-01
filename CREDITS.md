@@ -6,6 +6,7 @@
 - **[northstar-labs-ui](https://github.com/northstar-labs-ui)**: experimental iOS support for the phone link. The fixed Bluetooth address method, its guide, the system image patch script and the Magisk module.
 - **ItsKevin, ["Rabbit R1 | AI"](https://sketchfab.com/3d-models/rabbit-r1-ai-603e8491e9494904827369f6408a265a)**: the 3D model of the R1 on the installer page, adapted under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). See [the model notes](installer/model/CREDITS.md).
 - **Meta Muse SDK-derived transport**: see [transport provenance](app/src/main/java/dev/cameronpak/muser1/transport/PROVENANCE.md) and in-file Apache-2.0 notices.
+- **[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 2.0.4** (Apache-2.0), arm64 build with ONNX Runtime (MIT), and its `kws-zipformer-gigaspeech-3.3M-2024-01-01` keyword model (Apache-2.0): the wake word. In `app/libs` and `app/src/main/assets/kws`.
 - **Noise Java**: see [cryptography provenance and license](app/src/main/java/com/southernstorm/noise/PROVENANCE.md); preserve vendored headers and license files.
 - **Firmware references**: [r1_escape](https://github.com/RabbitHoleEscapeR1/r1_escape), [TurboTheTurtle's archive](https://github.com/TurboTheTurtle/rabbit-r1-firmware), [Andy Yan GSI builds](https://sourceforge.net/projects/andyyan-gsi/), Android GSI/platform-tools and the community recovery sources linked in the guides. No firmware is redistributed.
 
