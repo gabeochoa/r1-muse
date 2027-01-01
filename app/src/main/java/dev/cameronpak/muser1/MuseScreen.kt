@@ -320,6 +320,7 @@ internal class MuseScreen(
     /** What Muse says it is doing right now; shown beside the task timer. */
     var activityNote: String = ""
         set(value) { if (field != value) { field = value; invalidate() } }
+    private class PicSpan(val files: List<java.io.File>)
     private class LinkSpan(val url: String) : android.text.style.CharacterStyle() {
         override fun updateDrawState(paint: android.text.TextPaint) { paint.isUnderlineText = true; paint.isFakeBoldText = true }
     }
@@ -1151,7 +1152,7 @@ internal class MuseScreen(
         if (grid == null) { flashPill("Pictures could not be shown", 4000); return }
         if (pictureView.parent == null) addView(pictureView, indexOfChild(volume))
         pictureView.setImageBitmap(grid); pictureView.visibility = View.VISIBLE; pictureView.bringToFront(); requestLayout(); invalidate()
-        removeCallbacks(hidePicturesLater); postDelayed(hidePicturesLater, durationMs)
+        removeCallbacks(hidePicturesLater); if (durationMs < 120_000) postDelayed(hidePicturesLater, durationMs)
     }
     private val mediaDir get() = java.io.File(context.filesDir, "media")
     private val pictureMarker = Regex("""\[\[r1_images:([^\]]*)]]""")
@@ -1303,6 +1304,7 @@ internal class MuseScreen(
                     val y = (event.y + scrollY - message.top - message.totalPaddingTop).toInt()
                     if (y in 0..lines.height) {
                         val line = lines.getLineForVertical(y)
+                        words.getSpans(lines.getLineStart(line), lines.getLineEnd(line), PicSpan::class.java).firstOrNull()?.let { showPictures(it.files, 120_000) }
                         words.getSpans(lines.getLineStart(line), lines.getLineEnd(line), LinkSpan::class.java).firstOrNull()?.let {
                             performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP); onOpenLink(it.url) }
                     }
@@ -1555,10 +1557,12 @@ internal class MuseScreen(
                     }
                     Regex("""\s*\[\[[a-z0-9_]+:[^\]]*]]|\s*!\[[^\]]*]\(sandbox:[^)]*\)""").findAll(b.toString()).toList().asReversed().forEach { m -> b.delete(m.range.first, m.range.last + 1) } } else body
                 // Pictures first: each set becomes one drawn grid inside the bubble.
+                val full = (message.width.takeIf { it > 0 } ?: (resources.displayMetrics.widthPixels - dp(52))) - dp(40)
                 val pictures = pictureMarker.findAll(original.toString()).mapNotNull { m ->
-                    pictureGrid(m.groupValues[1].split('|').filter { it.isNotBlank() }.map { java.io.File(mediaDir, it) }, (message.width.takeIf { it > 0 } ?: (resources.displayMetrics.widthPixels - dp(52))) - dp(40)) }.toList() +
-                    photoMarker.findAll(original.toString()).mapNotNull { m -> polaroid(m.groupValues[1], (message.width.takeIf { it > 0 } ?: (resources.displayMetrics.widthPixels - dp(52))) - dp(40)) }.toList() +
-                    hotelMarker.findAll(original.toString()).mapNotNull { m -> hotelCard(m.groupValues[1], dark, (message.width.takeIf { it > 0 } ?: (resources.displayMetrics.widthPixels - dp(52))) - dp(40)) }.toList()
+                    val fs = m.groupValues[1].split('|').filter { it.isNotBlank() }.map { java.io.File(mediaDir, it) }
+                    pictureGrid(fs, if (fs.size == 1) dp(150) else dp(220))?.to(fs) }.toList() +
+                    photoMarker.findAll(original.toString()).mapNotNull { m -> polaroid(m.groupValues[1], dp(190))?.to(listOf(java.io.File(mediaDir, m.groupValues[1]))) }.toList() +
+                    hotelMarker.findAll(original.toString()).mapNotNull { m -> hotelCard(m.groupValues[1], dark, full)?.to(emptyList<java.io.File>()) }.toList()
                 if (body.isBlank() && pictures.isEmpty()) return
                 val start = transcript.length + (if (transcript.isNotEmpty()) 2 else 0)
                 if (transcript.isNotEmpty()) {
@@ -1566,10 +1570,11 @@ internal class MuseScreen(
                     transcript.append("\n\n")
                     transcript.setSpan(RelativeSizeSpan(1.45f), gap + 1, transcript.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) // the empty line only
                 }
-                pictures.forEachIndexed { index, grid ->
+                pictures.forEachIndexed { index, (grid, fs) ->
                     val at = transcript.length
                     transcript.append(if (index < pictures.lastIndex || body.isNotBlank()) "\uFFFC\n" else "\uFFFC")
                     transcript.setSpan(android.text.style.ImageSpan(context, grid), at, at + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    if (fs.isNotEmpty()) transcript.setSpan(PicSpan(fs), at, at + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
                 val wordsAt = transcript.length
                 val said = body.trimEnd()
