@@ -3000,6 +3000,7 @@ class MainActivity : MuseActivity() {
     internal fun sidebarOpen() = ::screen.isInitialized && screen.sidebarOpen()
     internal fun pickChat() = ::screen.isInitialized && screen.pickChat()
     internal fun conversationWheel(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN) stayAwake()
         lastInteraction=android.os.SystemClock.elapsedRealtime()
         if (msgMenu != null && event.keyCode in intArrayOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER)) {
             if (event.action == KeyEvent.ACTION_DOWN) {
@@ -3025,6 +3026,7 @@ class MainActivity : MuseActivity() {
             val delta = event.getAxisValue(android.view.MotionEvent.AXIS_VSCROLL).let {
                 if (it != 0f) it else event.getAxisValue(android.view.MotionEvent.AXIS_SCROLL)
             }
+            stayAwake()
             if (delta != 0f && screen.scrollConversation(if (delta > 0) -1 else 1, true)) return true
         }
         return super.dispatchGenericMotionEvent(event)

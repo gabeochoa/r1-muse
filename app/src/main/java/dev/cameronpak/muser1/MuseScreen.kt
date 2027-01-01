@@ -1018,11 +1018,18 @@ internal class MuseScreen(
             scroll.requestFocus()
             readingPaused = true
             followingLatest = false
+            val words = message.text as? Spanned; val lines = message.layout
+            val all = if (simple && words != null && lines != null) words.getSpans(0, words.length, Bubble::class.java).sortedBy { words.getSpanStart(it) } else emptyList()
+            if (all.isNotEmpty() && picked !in all) pickCenter()
             applyingScroll = true
-            scroll.scrollTo(0, (scroll.scrollY + direction * dp(48)).coerceIn(0,
+            if (all.isNotEmpty()) {
+                picked = all[(all.indexOf(picked) + direction).coerceIn(0, all.size - 1)]
+                val top = message.paddingTop + lines!!.getLineTop(lines.getLineForOffset(words!!.getSpanStart(picked)))
+                scroll.smoothScrollTo(0, (top - dp(22)).coerceIn(0, (message.height + scroll.paddingBottom - scroll.height).coerceAtLeast(0)))
+                message.invalidate()
+            } else scroll.scrollTo(0, (scroll.scrollY + direction * dp(48)).coerceIn(0,
                 (message.height + scroll.paddingBottom - scroll.height).coerceAtLeast(0)))
             applyingScroll = false
-            pickCenter()
             updateLatestButton()
         }
         return true // Consume both edges even at the first/last line; never focus a menu.
@@ -1056,6 +1063,7 @@ internal class MuseScreen(
     }
     private var updatingTranscript = false
     private var applyingScroll = false
+    private var scrollWake = 0L
     private var transition: ValueAnimator? = null
     private val avatar = Character(context)
     // Local addition: the paired Muse's own avatar, when it has been synced.
@@ -1276,7 +1284,7 @@ internal class MuseScreen(
         addView(message, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         visibility = View.GONE
         setOnScrollChangeListener { _, _, _, _, _ ->
-            if (!updatingTranscript && !applyingScroll) followingLatest = atBottom()
+            if (!updatingTranscript && !applyingScroll) { followingLatest = atBottom(); val now = android.os.SystemClock.elapsedRealtime(); if (now - scrollWake > 1000) { scrollWake = now; onActivity() } }
             if (simple && readerOpen) clearHistory.visibility = if (hasHistoryNow && scrollY < dp(24)) View.VISIBLE else View.GONE
             if (simple) chatAvatar()
             updateLatestButton()
