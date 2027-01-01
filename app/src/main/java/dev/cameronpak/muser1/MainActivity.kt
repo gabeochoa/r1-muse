@@ -2980,11 +2980,15 @@ class MainActivity : MuseActivity() {
     internal fun pickChat() = ::screen.isInitialized && screen.pickChat()
     internal fun conversationWheel(event: KeyEvent): Boolean {
         lastInteraction=android.os.SystemClock.elapsedRealtime()
+        if (event.action == KeyEvent.ACTION_DOWN && screen.sidebarOpen()) android.util.Log.i("MuseR1", "wheel gate focus=" + hasWindowFocus() + " clock=" + (clockDialog != null) + " comp=" + composer?.isShowing + " quick=" + quickDialog?.isShowing + " ctl=" + controls?.isShowing)
         if (!hasWindowFocus() || clockDialog != null || composer?.isShowing == true ||
             quickDialog?.isShowing == true || controls?.isShowing == true) return false
         if (event.keyCode in intArrayOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER)) return event.action != KeyEvent.ACTION_DOWN || screen.pickChat()
-        if (event.keyCode !in intArrayOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN)) return false
-        return screen.scrollConversation(if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP) -1 else 1,
+        val volume = event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
+        if (volume && !screen.sidebarOpen()) return false
+        if (!volume && event.keyCode !in intArrayOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN)) return false
+        if (screen.sidebarOpen() && event.action == KeyEvent.ACTION_DOWN) android.util.Log.i("MuseR1", "sidebar wheel key=" + event.keyCode)
+        return screen.scrollConversation(if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_UP) -1 else 1,
             event.action == KeyEvent.ACTION_DOWN)
     }
 

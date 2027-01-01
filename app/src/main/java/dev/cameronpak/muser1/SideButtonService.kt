@@ -53,11 +53,16 @@ class SideButtonService : AccessibilityService() {
     }
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN) android.util.Log.i("MuseR1", "service key=" + event.keyCode + " scan=" + event.scanCode + " side=" + (MainActivity.foreground?.sidebarOpen()) + " lock=" + locked)
         val camera = CameraActivity.foreground
         if (camera != null && event.keyCode in intArrayOf(KeyEvent.KEYCODE_PAIRING, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN)) {
             cancelGesture()
             if (power.isInteractive && !locked && camera.hasWindowFocus()) camera.cameraKey(event)
             return true
+        }
+        if ((event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) && power.isInteractive && !locked && MainActivity.foreground?.sidebarOpen() == true) {
+            if (event.action == KeyEvent.ACTION_DOWN && pressedActivity != null) { handler.removeCallbacks(hold); handle(gesture.wheel()) }
+            MainActivity.foreground?.conversationWheel(event); return true
         }
         if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
             // Consume before ViewRootImpl can leave touch mode or focus a background control.
