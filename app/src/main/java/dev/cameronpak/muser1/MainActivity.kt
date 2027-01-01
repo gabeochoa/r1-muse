@@ -253,8 +253,29 @@ class MainActivity : MuseActivity() {
         }
     }
     private var lockJob: Job? = null
+    private var msgMenu: AlertDialog? = null
+    private var msgMenuAt = 0
+    private var msgMenuText = ""
+    internal fun inChat() = ::screen.isInitialized && (msgMenu != null || screen.inChat())
+    private fun replyTo(text: String?) { showComposer(quote = text?.replace(Regex("\\s+"), " ")?.take(180)) }
+    private fun msgPick(at: Int) {
+        val text = msgMenuText; msgMenu?.dismiss()
+        when (at) {
+            0 -> { (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("Muse", text)); screen.flashPill("Copied") }
+            1 -> runCatching { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Share")) }.onFailure { screen.flashPill("Nothing to share to") }
+            else -> replyTo(text)
+        }
+    }
+    private fun showMsgMenu(text: String) {
+        msgMenuText = text; msgMenuAt = 0
+        msgMenu = MuseAlertDialogBuilder(this).setTitle("⋯").setSingleChoiceItems(arrayOf("Copy", "Share", "Reply"), 0) { _, i -> msgPick(i) }.setNegativeButton("Close", null).show()
+        msgMenu?.setOnKeyListener { _, _, e -> conversationWheel(e) }
+        msgMenu?.setOnDismissListener { msgMenu = null }
+    }
     internal fun toggleRest(): Boolean {
         if (!simpleMode) return false
+        if (msgMenu != null) { msgPick(msgMenuAt); return true }
+        if (::screen.isInitialized && screen.inChat() && !screen.isLocked) { screen.selectedMessage()?.let { showMsgMenu(it); stayAwake(); return true } }
         // As on the Charm: a tap locks (the Muse stands back under a padlock), then the screen goes dark; a tap while
         // the padlock shows unlocks again.
         if (::screen.isInitialized && screen.isLocked) { lockJob?.cancel(); screen.setLocked(false); stayAwake(); return true }
@@ -2792,13 +2813,13 @@ class MainActivity : MuseActivity() {
         turnTimeout = scope.launch { delay(300_000); if (sending) { sending = false; disconnect(); updateStatus("REPLY TIMED OUT") } }
     }
 
-    private fun showComposer(preset: String? = null, plainConversation: Boolean = false, photo: PhotoQuestion.Request? = null) {
+    private fun showComposer(preset: String? = null, plainConversation: Boolean = false, photo: PhotoQuestion.Request? = null, quote: String? = null) {
         if (recording || sending || !historyLoaded || composer != null) {
             screen.showNotice(UiText.text(this, "현재 작업이 끝난 뒤 입력해 주세요.", "処理が終わってから入力してください。", "Wait for the current turn to finish.")); return
         }
         stopContinuous(); speech.stop()
         val input = android.widget.EditText(this).apply {
-            setText(preset ?: typedDraft); setSelection(text.length)
+            setText(preset ?: if (quote == null) typedDraft else ""); setSelection(text.length)
             hint = UiText.text(this@MainActivity, "Muse에게 물어보세요", "Museに質問してください", "Ask Muse")
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             filters = arrayOf(android.text.InputFilter.LengthFilter(if(photo == null) 4000 else 1000))
@@ -2806,7 +2827,7 @@ class MainActivity : MuseActivity() {
         }
         val dialog = MuseAlertDialogBuilder(this)
             .setTitle(if (photo == null) UiText.text(this, "글로 대화", "文字で会話", "Type a message") else UiText.text(this, "사진에 이어 질문", "写真に続けて質問", "Follow up on photo"))
-            .setMessage(if (photo != null) UiText.text(this, "같은 사진을 질문과 함께 Muse에 다시 보냅니다.", "同じ写真を質問と一緒にMuseへ再送します。", "The same photo will be sent to Muse again with your question.") else null)
+            .setMessage(if (photo != null) UiText.text(this, "같은 사진을 질문과 함께 Muse에 다시 보냅니다.", "同じ写真を質問と一緒にMuseへ再送します。", "The same photo will be sent to Muse again with your question.") else quote?.let { "› " + it.take(90) })
             .setView(input)
             .setNeutralButton(UiText.text(this, "입력 언어", "入力言語", "Language"), null)
             .setNegativeButton(UiText.text(this, "닫기", "閉じる", "Close"), null)
@@ -2824,7 +2845,7 @@ class MainActivity : MuseActivity() {
                 if (((!connected || connection == null) && LocalClockCommand.parse(message,languageMode.interpreting)==null && ReminderCommand.parse(message,languageMode.interpreting)==null) || sending || recording) {
                     input.error = UiText.text(this, "Muse 연결 후 다시 보내 주세요", "Muse接続後に再度送信してください", "Connect to Muse before sending"); return@setOnClickListener
                 }
-                if (photo == null) sendTypedMessage(message, plainConversation)
+                if (photo == null) sendTypedMessage(if (quote == null) message else "> $quote\n\n$message", plainConversation)
                 else { PhotoQuestion.pending = photo.copy(question = message.take(1000)); sendPendingPhoto() }
                 input.setText(""); dialog.dismiss()
             }
@@ -2980,12 +3001,19 @@ class MainActivity : MuseActivity() {
     internal fun pickChat() = ::screen.isInitialized && screen.pickChat()
     internal fun conversationWheel(event: KeyEvent): Boolean {
         lastInteraction=android.os.SystemClock.elapsedRealtime()
+        if (msgMenu != null && event.keyCode in intArrayOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER)) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                if (event.keyCode in intArrayOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER)) msgPick(msgMenuAt)
+                else { msgMenuAt = (msgMenuAt + if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_UP) 2 else 1) % 3; msgMenu?.listView?.setItemChecked(msgMenuAt, true) }
+            }
+            return true
+        }
         if (event.action == KeyEvent.ACTION_DOWN && screen.sidebarOpen()) android.util.Log.i("MuseR1", "wheel gate focus=" + hasWindowFocus() + " clock=" + (clockDialog != null) + " comp=" + composer?.isShowing + " quick=" + quickDialog?.isShowing + " ctl=" + controls?.isShowing)
         if (!hasWindowFocus() || clockDialog != null || composer?.isShowing == true ||
             quickDialog?.isShowing == true || controls?.isShowing == true) return false
-        if (event.keyCode in intArrayOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER)) return event.action != KeyEvent.ACTION_DOWN || screen.pickChat()
+        if (event.keyCode in intArrayOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER)) return event.action != KeyEvent.ACTION_DOWN || screen.pickChat() || (screen.inChat() && screen.selectedMessage()?.let { showMsgMenu(it); true } == true)
         val volume = event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
-        if (volume && !screen.sidebarOpen()) return false
+        if (volume && !screen.sidebarOpen() && !screen.inChat()) return false
         if (!volume && event.keyCode !in intArrayOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN)) return false
         if (screen.sidebarOpen() && event.action == KeyEvent.ACTION_DOWN) android.util.Log.i("MuseR1", "sidebar wheel key=" + event.keyCode)
         return screen.scrollConversation(if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_UP) -1 else 1,

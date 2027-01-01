@@ -462,7 +462,7 @@ internal class MuseScreen(
         optionsBox.visibility = if (page == 0 && optionsBox.childCount > 0) View.VISIBLE else View.GONE
         avatar.visibility = if (page >= 1) View.INVISIBLE else View.VISIBLE
         avatarVideo.visibility = if (page >= 1 || AvatarSync.clip(context, "idle") == null) View.GONE else View.VISIBLE
-        if (page != -1) { chatAuto = false; removeCallbacks(chatClose) }
+        if (page != -1) { chatAuto = false; removeCallbacks(chatClose); picked = null }
         for (view in listOf<View>(avatar, avatarVideo)) { view.animate().cancel(); view.alpha = 1f }
         avatarShown = true
         if (width > 0) onSizeChanged(width, height, width, height)
@@ -993,6 +993,23 @@ internal class MuseScreen(
     private var followingLatest = true
 
     internal fun sidebarOpen() = overlay is ChatSidebar
+    internal fun inChat() = simple && readerOpen && conversation
+    private var picked: Bubble? = null
+    internal fun selectedMessage(): String? {
+        val words = message.text as? Spanned ?: return null; val b = picked ?: return null
+        val a = words.getSpanStart(b); val z = words.getSpanEnd(b); if (a < 0 || z <= a) return null
+        return words.subSequence(a, z).toString().replace(Regex("""\[\[r1_[^]]*]]"""), "").replace("￼", "").trim().takeIf { it.isNotBlank() }
+    }
+    private fun pickCenter() {
+        val words = message.text as? Spanned ?: return; val lines = message.layout ?: return
+        val y = scroll.scrollY + scroll.height / 2
+        picked = words.getSpans(0, words.length, Bubble::class.java).minByOrNull { b ->
+            val top = message.paddingTop + lines.getLineTop(lines.getLineForOffset(words.getSpanStart(b)))
+            val bot = message.paddingTop + lines.getLineBottom(lines.getLineForOffset(words.getSpanEnd(b)))
+            if (y in top..bot) 0 else minOf(kotlin.math.abs(y - top), kotlin.math.abs(y - bot))
+        }
+        message.invalidate()
+    }
     internal fun pickChat() = (overlay as? ChatSidebar)?.pick() ?: false
     internal fun scrollConversation(direction: Int, move: Boolean): Boolean {
         (overlay as? ChatSidebar)?.let { return if (move) it.wheel(direction) else true }
@@ -1005,6 +1022,7 @@ internal class MuseScreen(
             scroll.scrollTo(0, (scroll.scrollY + direction * dp(48)).coerceIn(0,
                 (message.height + scroll.paddingBottom - scroll.height).coerceAtLeast(0)))
             applyingScroll = false
+            pickCenter()
             updateLatestButton()
         }
         return true // Consume both edges even at the first/last line; never focus a menu.
@@ -1225,8 +1243,15 @@ internal class MuseScreen(
                         if (bubble.snug) { var most = 0f; for (line in first..last) most = maxOf(most, lines.getLineWidth(line)); wide = minOf(width.toFloat(), most + dp(52)) }
                         from = (width - wide) / 2f; to = (width + wide) / 2f
                     }
-                    canvas.drawRoundRect(from, paddingTop + lines.getLineTop(first) - pad, to,
-                        paddingTop + lines.getLineBottom(last) - lineSpacingExtra + pad, round, round, bubblePaint)
+                    val bt = paddingTop + lines.getLineTop(first) - pad; val bb = paddingTop + lines.getLineBottom(last) - lineSpacingExtra + pad
+                    canvas.drawRoundRect(from, bt, to, bb, round, round, bubblePaint)
+                    if (bubble === picked) {
+                        bubblePaint.style = Paint.Style.STROKE; bubblePaint.strokeWidth = dp(3).toFloat(); bubblePaint.color = Color.rgb(255, 77, 0)
+                        canvas.drawRoundRect(from + dp(2), bt + dp(2), to - dp(2), bb - dp(2), round, round, bubblePaint)
+                        bubblePaint.style = Paint.Style.FILL; canvas.drawCircle(to - dp(18), bt + dp(18), dp(13).toFloat(), bubblePaint)
+                        val d = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = dp(13).toFloat(); textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD }
+                        canvas.drawText("⋯", (to - dp(18)).toFloat(), bt + dp(22), d)
+                    }
                 }
             }
             super.onDraw(canvas)

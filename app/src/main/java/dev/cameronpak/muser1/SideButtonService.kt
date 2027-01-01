@@ -60,8 +60,8 @@ class SideButtonService : AccessibilityService() {
             if (power.isInteractive && !locked && camera.hasWindowFocus()) camera.cameraKey(event)
             return true
         }
-        if ((event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) && power.isInteractive && !locked && MainActivity.foreground?.sidebarOpen() == true) {
-            if (event.action == KeyEvent.ACTION_DOWN && pressedActivity != null) { handler.removeCallbacks(hold); handle(gesture.wheel()) }
+        if ((event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) && power.isInteractive && !locked && MainActivity.foreground?.let { it.sidebarOpen() || it.inChat() } == true) {
+            if (pressedActivity != null) { if (event.action == KeyEvent.ACTION_DOWN) { handler.removeCallbacks(hold); handle(gesture.wheel()) }; if (MainActivity.foreground?.sidebarOpen() != true) { if (event.action == KeyEvent.ACTION_DOWN) MainActivity.foreground?.adjustMediaVolume(if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP) 1 else -1); return true } }
             MainActivity.foreground?.conversationWheel(event); return true
         }
         if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
