@@ -98,7 +98,7 @@ internal class ChatSidebar(context: Context, private val chats: List<Chat>, priv
 
             val row = LinearLayout(context).apply {
                 gravity = Gravity.CENTER_VERTICAL; setPadding(dp(7), 0, dp(6), 0); isClickable = true
-                if (!muse) { background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(listOf(Color.rgb(255,77,0),Color.rgb(56,189,248),Color.rgb(139,124,246),Color.rgb(255,92,168),Color.rgb(255,210,63),Color.rgb(52,224,123))[n % 6]); setStroke(dp(if (sel) 3 else 2), if (sel) Color.WHITE else ink) }; rotation = if (sel) 0f else if (n % 2 == 0) -.7f else .7f; if (sel) { scaleX = 1.03f; scaleY = 1.03f } }
+                if (!muse) { background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(listOf(Color.rgb(255,77,0),Color.rgb(56,189,248),Color.rgb(139,124,246),Color.rgb(255,92,168),Color.rgb(255,210,63),Color.rgb(52,224,123))[n % 6]); setStroke(dp(if (sel) 3 else 2), if (sel) Color.WHITE else ink) }; rotation = if (sel) 0f else if (n % 2 == 0) -.7f else .7f }
                 else if (sel) background = GradientDrawable().apply { cornerRadius = dp(11).toFloat(); setColor(Color.rgb(244, 244, 246)) }
                 setOnClickListener { android.util.Log.i("MuseR1","chat row "+chat.session.take(8)); val c=chat; onClose(); onPick(c.session,c.title) }
             }
@@ -110,6 +110,8 @@ internal class ChatSidebar(context: Context, private val chats: List<Chat>, priv
             row.addView(TextView(context).apply {
                 text = if (muse) chat.title else chat.title.uppercase(); textSize = if (muse) 18f else 17f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(fg)
                 typeface = Typeface.create(if (muse) Typeface.DEFAULT else Typeface.MONOSPACE, if (chat.unread || chat.session == current) Typeface.BOLD else Typeface.NORMAL)
+                val room = panelWidth - dp(if (muse) 55 else 82) - if (chat.unread) dp(10) else 0
+                while (textSize > dp(10) && paint.measureText(text.toString()) > room) textSize = textSize / resources.displayMetrics.scaledDensity - .5f
             }, LinearLayout.LayoutParams(0, -2, 1f))
             if (chat.unread) row.addView(View(context).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.rgb(232, 74, 60)) } }, LinearLayout.LayoutParams(dp(8), dp(8)))
             rows.addView(row, LinearLayout.LayoutParams(-1, dp(if (muse) 44 else 50)).apply { setMargins(dp(3), 0, dp(3), if (muse) 0 else -dp(5)) })

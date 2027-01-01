@@ -75,7 +75,7 @@ internal class MuseScreen(
     fun hasOverlay() = overlay != null
     fun home() { setPage(0) }
     fun back(): Boolean {
-        (overlay as? ChatSidebar)?.let { it.close(); return true }
+        (overlay as? ChatSidebar)?.let { it.close(it.onHome); return true }
         if (overlay != null) { hideOverlay(); return true }
         if (page >= 1) { setPage(0); return true }
         return false
