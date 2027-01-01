@@ -181,6 +181,7 @@ class MainActivity : MuseActivity() {
     internal fun stayAwake() {
         if (!simpleMode) return
         if (darkRest && ::screen.isInitialized) { darkRest = false; screen.setDark(false); screen.restVideo(false) }
+        offJob?.cancel()
         resting = false; sleepRequested = false
         setBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -201,10 +202,36 @@ class MainActivity : MuseActivity() {
     }
     /** Switch the screen off. Without the side-button service, Android's own timeout does it a minute later. */
     @Volatile private var darkRest = false
-    /** The digitizer has no double-tap wake, so "off" here is black at zero brightness with touch live. */
-    private fun sleepScreen() {
+    private var offJob: Job? = null
+    /**
+     * Black first, with touch still live for a moment (the digitizer cannot wake a sleeping R1), then really off.
+     * Staying black instead kept the processor and both chat syncs running all night.
+     */
+    private fun sleepScreen(touchMs: Long = 20_000L) {
         darkRest = true; resting = true
         setBrightness(0f); screen.restVideo(true); screen.setDark(true)
+        offJob?.cancel()
+        offJob = scope.launch {
+            delay(touchMs)
+            if (busy) { stayAwake(); return@launch }
+            if (foreground !== this@MainActivity) return@launch // the camera or another page has the screen
+            sleepRequested = true
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            screen.keepScreenOn = false
+            val off = SideButtonService.instance?.screenOff() == true
+            android.util.Log.i("MuseR1", "sleep: screen off requested=$off")
+        }
+    }
+    /** The chat syncs run only while the screen is on. */
+    private fun pauseSync() {
+        chatSync?.cancel(); chatSync = null; webSync?.cancel(); webSync = null
+        webView?.let { it.onPause(); it.pauseTimers() }
+        android.util.Log.i("MuseR1", "sleep: sync paused")
+    }
+    private fun resumeSync() {
+        webView?.let { it.resumeTimers(); it.onResume() }
+        val link = connection ?: return
+        if (connected) { startChatSync(link, resumed = true); startWebSync() }
     }
     fun wakeTouch(): Boolean {
         if (!darkRest) return false
@@ -301,7 +328,7 @@ class MainActivity : MuseActivity() {
         if (::screen.isInitialized && screen.isLocked) { lockJob?.cancel(); screen.setLocked(false); stayAwake(); return true }
         dimJob?.cancel()
         if (::screen.isInitialized) screen.setLocked(true)
-        lockJob?.cancel(); lockJob = scope.launch { delay(5000); sleepScreen() }
+        lockJob?.cancel(); lockJob = scope.launch { delay(5000); sleepScreen(0) }
         return true
     }
     private var avatarSyncJob: Job? = null
@@ -1621,11 +1648,11 @@ class MainActivity : MuseActivity() {
     }
     /** The Spaces list, opened from the tray. It also looks through the recent chat for Spaces built elsewhere. */
     /** Every 10s: tip-check each chat, refetch changed ones. The open chat is live on its subscription. */
-    private fun startChatSync(conn: MuseConnection) {
+    private fun startChatSync(conn: MuseConnection, resumed: Boolean = false) {
         chatSync?.cancel()
         chatSync = scope.launch {
             val prefs = getSharedPreferences("chats", MODE_PRIVATE)
-            var first = true
+            var first = !resumed // after a sleep, changed chats are news
             while (connection === conn) {
                 val current = chatSession
                 for ((session, _) in knownChats()) {
@@ -2048,7 +2075,7 @@ class MainActivity : MuseActivity() {
             else if (connection == null && !repairPairingRequested) connect()
         } catch (_: Exception) { updateStatus("SECURE STORAGE ERROR"); screen.showNotice("Couldn't open the device credentials.") }
         cancelBeat()
-        if (asleepLink) { asleepLink = false; sleepLock?.takeIf { it.isHeld }?.release() }
+        if (asleepLink) { asleepLink = false; sleepLock?.takeIf { it.isHeld }?.release(); resumeSync() }
         if (leftForCamera) {
             leftForCamera = false
             // Still connected: a photo taken in the camera can go straight out.
@@ -2656,7 +2683,7 @@ class MainActivity : MuseActivity() {
                 connected = true;connectedAt=android.os.SystemClock.elapsedRealtime();museAsleep=false;reconnectAttempt=0;reconnectJob?.cancel();reconnectJob=null
                 updateStatus("READY")
                 if (hasConversation) renderConversation() else { screen.clearNotice(); screen.showIdle() }
-                startChatSync(current); startWebSync()
+                if (!asleepLink) { startChatSync(current); startWebSync() }
                 sendPendingPhoto()
                 noteRetry?.cancel(); noteRetry = scope.launch { delay(2500); sendWaitingNotes() }
                 // Local addition: pull the paired Muse's own avatar and show it.
@@ -3130,7 +3157,7 @@ class MainActivity : MuseActivity() {
             // the device sleeps (SleepLink). The phone link is left as it was.
             if (phoneLinkOn) sleepLock?.acquire(12 * 60 * 60_000L)
             else { sleepLock?.acquire(SleepLink.RECONNECT_AWAKE_MS); scheduleBeat() }
-            dimJob?.cancel()
+            dimJob?.cancel(); offJob?.cancel(); pauseSync()
             if (connection == null) scheduleReconnect()
         } else if (!leftForCamera) { disconnect(); scope.coroutineContext.cancelChildren() }
         super.onStop()
