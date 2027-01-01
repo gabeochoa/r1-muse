@@ -1757,7 +1757,7 @@ internal class MuseScreen(
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (darkView != null) return super.dispatchTouchEvent(event)
+        if (darkView != null) { if (event.actionMasked == MotionEvent.ACTION_DOWN) onWake(); return true }
         if (event.actionMasked == MotionEvent.ACTION_DOWN) onActivity()
         if (locked) return true
         if (overlay != null) return super.dispatchTouchEvent(event)

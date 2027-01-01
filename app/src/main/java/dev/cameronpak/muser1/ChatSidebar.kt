@@ -96,7 +96,7 @@ internal class ChatSidebar(context: Context, private val chats: List<Chat>, priv
                 gravity = Gravity.CENTER_VERTICAL; setPadding(dp(10), 0, dp(8), 0); isClickable = true
                 if (!muse) { background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(listOf(Color.rgb(255,77,0),Color.rgb(56,189,248),Color.rgb(139,124,246),Color.rgb(255,92,168),Color.rgb(255,210,63),Color.rgb(52,224,123))[n % 6]); setStroke(dp(if (sel) 3 else 2), if (sel) Color.WHITE else ink) }; rotation = if (sel) 0f else if (n % 2 == 0) -.7f else .7f; if (sel) { scaleX = 1.03f; scaleY = 1.03f } }
                 else if (sel) background = GradientDrawable().apply { cornerRadius = dp(11).toFloat(); setColor(Color.rgb(244, 244, 246)) }
-                setOnClickListener { close { onPick(chat.session, chat.title) } }
+                setOnClickListener { android.util.Log.i("MuseR1","chat row "+chat.session.take(8)); val c=chat; onClose(); onPick(c.session,c.title) }
             }
             val fg = ink
             if (!muse) row.addView(TextView(context).apply { text = "%02d".format(n); textSize = 12f; typeface = Typeface.MONOSPACE; setTextColor(fg) }, LinearLayout.LayoutParams(dp(30), -2))
@@ -117,7 +117,8 @@ internal class ChatSidebar(context: Context, private val chats: List<Chat>, priv
     fun close(then: () -> Unit = {}) {
         if (closing) return; closing = true
         panel.animate().translationX(-panelWidth.toFloat()).setDuration(190).setInterpolator(android.view.animation.AccelerateInterpolator()).start()
-        scrim.animate().alpha(0f).setDuration(190).withEndAction { onClose(); then() }.start()
+        postDelayed({ if (parent != null) { onClose(); then() } }, 240)
+        scrim.animate().alpha(0f).setDuration(190).withEndAction { if (parent != null) { onClose(); then() } }.start()
     }
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
         if (e.actionMasked == MotionEvent.ACTION_DOWN) downX = e.x

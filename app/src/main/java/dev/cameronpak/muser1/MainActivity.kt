@@ -1653,17 +1653,20 @@ class MainActivity : MuseActivity() {
         screen.showDrawer(bar)
     }
     private fun switchChat(session: String, title: String, remember: Boolean = false) {
+        android.util.Log.i("MuseR1", "switch chat " + session.take(8))
         if (remember) {
             val prefs = getSharedPreferences("chats", MODE_PRIVATE); val rows = org.json.JSONArray(prefs.getString("list", "[]"))
             prefs.edit().putString("list", org.json.JSONArray().apply { put(org.json.JSONObject().put("session", session).put("title", title).put("local", true)); for (i in 0 until rows.length()) put(rows.get(i)) }.toString()).apply()
         }
-        if (sending || recording || inCall) { screen.flashPill("Busy. Try again in a moment"); return }
+        if (inCall) { screen.flashPill("End the call first"); return }
+        if (recording) finishRecording(false)
         historyStore.save(history)
         disconnect(); speech.stop(); sendJob?.cancel(); turn++; activeTurn = null
         chatSession = session; historyStore.use(session)
         getSharedPreferences("chats", MODE_PRIVATE).apply { edit().putStringSet("unread", getStringSet("unread", emptySet()).orEmpty() - session).apply() }
         history.clear(); historyLoaded = false; screen.message.text = ""
         screen.flashPill(title, 3000)
+        historyLoad?.cancel(); historyLoad = null
         scope.launch { loadHistory(); historyLoad?.join(); screen.openAnswer() }
         connect()
     }
