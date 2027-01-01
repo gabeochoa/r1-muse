@@ -72,8 +72,13 @@ internal class MuseScreen(
     }
     fun hideOverlay() { overlay?.let { removeView(it) }; overlay = null; musicCard = null }
     fun showDrawer(view: View) { hideOverlay(); closeTray(); overlay = view; addView(view, indexOfChild(volume)); requestLayout() }
+    /** A sheet over the chat: the chat stays as it is behind it. */
+    fun showSheet(view: View) { chatAuto = false; removeCallbacks(chatClose); showDrawer(view) }
+    var onMessageMenu: () -> Unit = {}
+    private val menuSpot = RectF()
     fun hasOverlay() = overlay != null
     fun home() { setPage(0) }
+    fun openSettings() { setPage(2) }
     fun back(): Boolean {
         (overlay as? ChatSidebar)?.let { it.close(it.onHome); return true }
         if (overlay != null) { hideOverlay(); return true }
@@ -1000,7 +1005,7 @@ internal class MuseScreen(
     internal fun selectedMessage(): String? {
         val words = message.text as? Spanned ?: return null; val b = picked ?: return null
         val a = words.getSpanStart(b); val z = words.getSpanEnd(b); if (a < 0 || z <= a) return null
-        return words.subSequence(a, z).toString().replace(Regex("""\[\[r1_[^]]*]]"""), "").replace("￼", "").trim().takeIf { it.isNotBlank() }
+        return words.subSequence(a, z).toString().replace(Regex("""\[\[r1_[^]]*]]"""), "").replace("￼", "").trim().ifBlank { words.getSpans(a, z, LinkSpan::class.java).firstOrNull()?.url.orEmpty().replace("r1space:", "https://agent.meta.ai/space/") }.takeIf { it.isNotBlank() }
     }
     private fun pickCenter() {
         val words = message.text as? Spanned ?: return; val lines = message.layout ?: return
@@ -1186,6 +1191,36 @@ internal class MuseScreen(
         gridCache.put(key, card)
         return card
     }
+    private val previewMarker = Regex("""\[\[r1_preview:([^\]]*)]]""")
+    /** A linked page: its picture, its name on two lines and its site. */
+    private fun previewCard(encoded: String, dark: Boolean, own: Boolean, width: Int): Pair<android.graphics.Bitmap, String>? {
+        if (width <= 0) return null
+        val data = dev.cameronpak.muser1.transport.LinkPreview.read(encoded) ?: return null
+        val key = "preview$dark$own$width" + encoded.hashCode(); val url = data.optString("url")
+        gridCache.get(key)?.let { return it to url }
+        val pad = dp(10); val thumb = dp(72)
+        val picture = data.optString("file").takeIf { it.isNotBlank() && ':' !in it }?.let { decodePicture(java.io.File(mediaDir, it), thumb) }
+        val left = if (picture == null) pad + dp(4) else thumb + dp(12)
+        val ink = if (dark) Color.rgb(244, 244, 248) else Color.rgb(28, 30, 40); val soft = if (dark) Color.rgb(160, 162, 176) else Color.rgb(96, 100, 116)
+        val words = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = dp(16).toFloat(); color = ink; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) }
+        val title = data.optString("title").let { android.text.StaticLayout.Builder.obtain(it, 0, it.length, words, width - left - pad).setMaxLines(2).setEllipsize(android.text.TextUtils.TruncateAt.END).setIncludePad(false).build() }
+        val small = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = dp(13).toFloat(); color = soft }
+        val tall = maxOf(title.height + dp(18) + pad * 2, if (picture == null) 0 else thumb)
+        val card = android.graphics.Bitmap.createBitmap(width, tall, android.graphics.Bitmap.Config.ARGB_8888); val canvas = Canvas(card)
+        val clip = Path().apply { addRoundRect(0f, 0f, width.toFloat(), tall.toFloat(), dp(16).toFloat(), dp(16).toFloat(), Path.Direction.CW) }
+        canvas.clipPath(clip); canvas.drawColor(if (dark) Color.rgb(44, 44, 52) else Color.WHITE)
+        if (picture != null) {
+            // A wide banner is often a logo with words: shown whole. Anything nearer square fills the space.
+            val wide = picture.width > picture.height * 1.6f
+            val scale = if (wide) thumb.toFloat() / picture.width else maxOf(thumb.toFloat() / picture.width, tall.toFloat() / picture.height); val w = picture.width * scale; val h = picture.height * scale
+            canvas.save(); canvas.clipRect(0, 0, thumb, tall); canvas.drawBitmap(picture, null, RectF((thumb - w) / 2, (tall - h) / 2, (thumb + w) / 2, (tall + h) / 2), Paint(Paint.FILTER_BITMAP_FLAG)); canvas.restore(); picture.recycle()
+        }
+        val top = (tall - title.height - dp(18)) / 2f
+        canvas.save(); canvas.translate(left.toFloat(), top); title.draw(canvas); canvas.restore()
+        canvas.drawText(android.text.TextUtils.ellipsize(data.optString("site"), small, (width - left - pad).toFloat(), android.text.TextUtils.TruncateAt.END).toString(), left.toFloat(), top + title.height + dp(15), small)
+        gridCache.put(key, card)
+        return card to url
+    }
     private val hotelMarker = Regex("""\[\[r1_hotels:([^\]]*)]]""")
     /** A hotel list as on the web chat: source, place and dates, then a picture, name, room and price per hotel. */
     private fun hotelCard(encoded: String, dark: Boolean, width: Int): android.graphics.Bitmap? {
@@ -1256,11 +1291,17 @@ internal class MuseScreen(
                     val bt = paddingTop + lines.getLineTop(first) - pad; val bb = paddingTop + lines.getLineBottom(last) - lineSpacingExtra + pad
                     canvas.drawRoundRect(from, bt, to, bb, round, round, bubblePaint)
                     if (bubble === picked) {
-                        bubblePaint.style = Paint.Style.STROKE; bubblePaint.strokeWidth = dp(3).toFloat(); bubblePaint.color = Color.rgb(255, 77, 0)
-                        canvas.drawRoundRect(from + dp(2), bt + dp(2), to - dp(2), bb - dp(2), round, round, bubblePaint)
-                        bubblePaint.style = Paint.Style.FILL; canvas.drawCircle(to - dp(18), bt + dp(18), dp(13).toFloat(), bubblePaint)
-                        val d = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = dp(13).toFloat(); textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD }
-                        canvas.drawText("⋯", (to - dp(18)).toFloat(), bt + dp(22), d)
+                        // An outline in the chat's own colour, and a tab on its top edge that opens the menu.
+                        val accent = AvatarSync.accentBright(context)
+                        val line = if (bubble.indent > 0 || bubble.snug) Color.WHITE else Color.HSVToColor(FloatArray(3).also { Color.colorToHSV(accent, it); it[2] = .82f })
+                        bubblePaint.style = Paint.Style.STROKE; bubblePaint.strokeWidth = dp(2).toFloat(); bubblePaint.color = line
+                        canvas.drawRoundRect(from + dp(1), bt + dp(1), to - dp(1), bb - dp(1), round, round, bubblePaint)
+                        bubblePaint.style = Paint.Style.FILL
+                        val tabW = dp(40).toFloat(); val tabH = dp(20).toFloat(); val right = to - round; val top = maxOf(0f, bt - tabH / 2)
+                        canvas.drawRoundRect(right - tabW, top, right, top + tabH, tabH / 2, tabH / 2, bubblePaint)
+                        bubblePaint.color = if (line == Color.WHITE) bubble.fill else Color.WHITE
+                        for (i in -1..1) canvas.drawCircle(right - tabW / 2 + i * dp(8), top + tabH / 2, dp(2) * 1.1f, bubblePaint)
+                        menuSpot.set(right - tabW - dp(10), top - dp(12), right + dp(10), top + tabH + dp(12))
                     }
                 }
             }
@@ -1300,6 +1341,7 @@ internal class MuseScreen(
             if (event.actionMasked == MotionEvent.ACTION_DOWN) { linkDownX = event.x; linkDownY = event.y; linkDownAt = event.eventTime; holdChat(30000) }
             if (event.actionMasked == MotionEvent.ACTION_UP && event.eventTime - linkDownAt < 400 &&
                 kotlin.math.abs(event.x - linkDownX) < dp(12) && kotlin.math.abs(event.y - linkDownY) < dp(12)) {
+                if (picked != null && menuSpot.contains(event.x - message.left, event.y + scrollY - message.top)) { performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP); onMessageMenu(); return@setOnTouchListener false }
                 val words = message.text as? Spanned; val lines = message.layout
                 if (words != null && lines != null) {
                     val y = (event.y + scrollY - message.top - message.totalPaddingTop).toInt()
@@ -1564,7 +1606,8 @@ internal class MuseScreen(
                     pictureGrid(fs, if (fs.size == 1) dp(150) else dp(220))?.to(fs) }.toList() +
                     photoMarker.findAll(original.toString()).mapNotNull { m -> polaroid(m.groupValues[1], dp(190))?.to(listOf(java.io.File(mediaDir, m.groupValues[1]))) }.toList() +
                     hotelMarker.findAll(original.toString()).mapNotNull { m -> hotelCard(m.groupValues[1], dark, full)?.to(emptyList<java.io.File>()) }.toList()
-                if (body.isBlank() && pictures.isEmpty()) return
+                val cards = previewMarker.findAll(original.toString()).mapNotNull { m -> previewCard(m.groupValues[1], dark, color == muted, if (color == muted) minOf(full, dp(262)) else full) }.toList()
+                if (body.isBlank() && pictures.isEmpty() && cards.isEmpty()) return
                 val start = transcript.length + (if (transcript.isNotEmpty()) 2 else 0)
                 if (transcript.isNotEmpty()) {
                     val gap = transcript.length
@@ -1582,6 +1625,12 @@ internal class MuseScreen(
                 transcript.append(said)
                 // An empty line between paragraphs is drawn at under half its height, so one message reads as one bubble.
                 if (sides) for (gap in ChatLayout.paragraphGaps(said)) transcript.setSpan(RelativeSizeSpan(.45f), wordsAt + gap, wordsAt + gap + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                for ((card, url) in cards) { // under the words
+                    if (transcript.length > wordsAt || pictures.isNotEmpty() && transcript.last() != '\n') transcript.append("\n")
+                    val at = transcript.length
+                    transcript.append("\uFFFC"); transcript.setSpan(android.text.style.ImageSpan(context, card), at, at + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    if (url.isNotBlank()) transcript.setSpan(LinkSpan(url), at, at + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
                 val own = color == muted
                 var indent = 0
                 if (sides && own && !dark) {
@@ -1924,8 +1973,8 @@ internal class MuseScreen(
         caption.layout((width - caption.measuredWidth) / 2, captionTop, (width + caption.measuredWidth) / 2, captionTop + caption.measuredHeight)
         overlay?.layout(0, 0, width, height)
         darkView?.layout(0, 0, width, height)
-        callButton.visibility = if (simple && readerOpen && overlay == null) View.VISIBLE else View.GONE
-        headerTitle.visibility = if (simple && sides && readerOpen && overlay == null) View.VISIBLE else View.GONE
+        callButton.visibility = if (simple && readerOpen && (overlay == null || overlay is MessageSheet)) View.VISIBLE else View.GONE
+        headerTitle.visibility = if (simple && sides && readerOpen && (overlay == null || overlay is MessageSheet)) View.VISIBLE else View.GONE
         val callLeft = if (sides) width - dp(116) else avatarLeft - dp(54)
         callButton.layout(callLeft, dp(11), callLeft + dp(44), dp(55))
         headerTitle.layout(dp(14), 0, width - dp(126), dp(66))

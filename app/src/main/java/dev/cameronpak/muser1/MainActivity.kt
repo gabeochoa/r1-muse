@@ -1,5 +1,6 @@
 package dev.cameronpak.muser1
 
+import dev.cameronpak.muser1.transport.LinkPreview
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
@@ -97,7 +98,7 @@ class MainActivity : MuseActivity() {
     private var transcriptFetch: Job? = null
     private var controls: android.app.Dialog? = null
     private var clearDialog: AlertDialog? = null
-    private var composer: AlertDialog? = null
+    private var composer: android.app.Dialog? = null
     private var typedDraft = ""
     private var quickDialog: AlertDialog? = null
     private lateinit var quietButton: android.widget.ImageButton
@@ -269,12 +270,23 @@ class MainActivity : MuseActivity() {
     private suspend fun hydratePictures(conn: MuseConnection, turns: List<ConversationTurn>): List<ConversationTurn> {
         val remote = Regex("""\[\[r1_remote:([^\]]*)]]""")
         var found = 0; var kept = 0
+        val pages = withContext(Dispatchers.IO.limitedParallelism(6)) {
+            turns.flatMap { listOfNotNull(it.user) + it.replies.values }.flatMap { LinkPreview.urls(it) }.distinct().takeLast(40).map { url -> async { url to runCatching { linkCard(url) }.getOrNull() } }.awaitAll() }.toMap()
+        if (pages.isNotEmpty()) android.util.Log.i("MuseR1", "link previews ${pages.values.count { it != null }}/${pages.size}")
+        val shot = Regex("""\[\[r1_preview:([^\]]*)]]""")
         suspend fun one(text: String, own: Boolean): String {
             var out = text
+            for (m in shot.findAll(text)) { // a browser task's card still names its picture on Muse's machine
+                val card = LinkPreview.read(m.groupValues[1]) ?: continue
+                if (!card.optString("file").startsWith("remote:")) continue
+                val file = fetchPictures(conn, card.optString("file").removePrefix("remote:").split('|')).firstOrNull()
+                out = out.replace(m.value, LinkPreview.mark(card.optString("url"), card.optString("title"), card.optString("site"), file?.name.orEmpty()))
+            }
+            for (url in LinkPreview.urls(text)) pages[url]?.let { out = if (out.trim() == url) it else out + "\n" + it }
             for (m in remote.findAll(text)) {
                 found++
                 val files = fetchPictures(conn, m.groupValues[1].split('|').map { java.net.URLDecoder.decode(it, "UTF-8") }).distinctBy { java.security.MessageDigest.getInstance("SHA-256").digest(it.readBytes()).joinToString("") { b -> "%02x".format(b) } }
-                val mark = if (files.isEmpty()) "[photo unavailable]" else { kept++; if (own) files.joinToString("\n") { "[[r1_photo:${it.name}]]" } else "[[r1_images:" + files.joinToString("|") { it.name } + "]]" }
+                val mark = if (files.isEmpty()) "Photo no longer available" else { kept++; if (own) files.joinToString("\n") { "[[r1_photo:${it.name}]]" } else "[[r1_images:" + files.joinToString("|") { it.name } + "]]" }
                 out = out.replace(m.value, mark)
             }
             return out
@@ -300,13 +312,12 @@ class MainActivity : MuseActivity() {
         }
     }
     private var lockJob: Job? = null
-    private var msgMenu: AlertDialog? = null
-    private var msgMenuAt = 0
+    private var msgMenu: MessageSheet? = null
     private var msgMenuText = ""
     internal fun inChat() = ::screen.isInitialized && (msgMenu != null || screen.inChat())
     private fun replyTo(text: String?) { showComposer(quote = text?.replace(Regex("\\s+"), " ")?.take(180)) }
     private fun msgPick(at: Int) {
-        val text = msgMenuText; msgMenu?.dismiss()
+        val text = msgMenuText; closeMsgMenu()
         when (at) {
             0 -> { (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("Muse", text)); screen.flashPill("Copied") }
             1 -> runCatching { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Share")) }.onFailure { screen.flashPill("Nothing to share to") }
@@ -314,14 +325,14 @@ class MainActivity : MuseActivity() {
         }
     }
     private fun showMsgMenu(text: String) {
-        msgMenuText = text; msgMenuAt = 0
-        msgMenu = MuseAlertDialogBuilder(this).setTitle("⋯").setSingleChoiceItems(arrayOf("Copy", "Share", "Reply"), 0) { _, i -> msgPick(i) }.setNegativeButton("Close", null).show()
-        msgMenu?.setOnKeyListener { _, _, e -> conversationWheel(e) }
-        msgMenu?.setOnDismissListener { msgMenu = null }
+        msgMenuText = text
+        MessageSheet(this, text, AvatarSync.accentBright(this), ::msgPick, ::closeMsgMenu).let { msgMenu = it; screen.showSheet(it) }
     }
+    private fun closeMsgMenu() { msgMenu?.let { screen.hideOverlay(it) }; msgMenu = null }
     internal fun toggleRest(): Boolean {
         if (!simpleMode) return false
-        if (msgMenu != null) { msgPick(msgMenuAt); return true }
+        if (msgMenu?.isAttachedToWindow == false) msgMenu = null
+        msgMenu?.let { it.pick(); return true }
         if (::screen.isInitialized && screen.inChat() && !screen.isLocked) { screen.selectedMessage()?.let { showMsgMenu(it); stayAwake(); return true } }
         // As on the Charm: a tap locks (the Muse stands back under a padlock), then the screen goes dark; a tap while
         // the padlock shows unlocks again.
@@ -684,6 +695,7 @@ class MainActivity : MuseActivity() {
             screen.onSpaces = { showSpaces() }
             screen.onChats = { showChats() }
             screen.onWake = { wakeTouch() }
+            screen.onMessageMenu = { screen.selectedMessage()?.let { showMsgMenu(it) } }
             screen.onCall = { if (chatSession.isBlank()) startVideoCall() else startCall() }
             screen.chatTitle = knownChats().firstOrNull { it.first == chatSession }?.second ?: "Main chat"
             SpaceFiles.link = { connection }
@@ -734,6 +746,7 @@ class MainActivity : MuseActivity() {
                         screen.requestLayout(); screen.invalidate()
                     },
                     SettingsRow("Appearance", "Sidebar style", { if (ui.getString("sidebar_style", "r1") == "muse") "Muse" else "R1 Channel" }) { ui.edit().putString("sidebar_style", if (ui.getString("sidebar_style", "r1") == "muse") "r1" else "muse").apply() },
+                    SettingsRow("Appearance", "Dim read chats", { if (ui.getBoolean("dim_read", true)) "On" else "Off" }) { ui.edit().putBoolean("dim_read", !ui.getBoolean("dim_read", true)).apply() },
                     SettingsRow("Appearance", "Wake on button only", { if (buttonWakeOnly) "On" else "Off" }) {
                         ui.edit().putBoolean("button_wake_only", !buttonWakeOnly).apply() },
                     SettingsRow("Appearance", "Screen timeout", { screenTimeoutLabel() }) {
@@ -934,7 +947,7 @@ class MainActivity : MuseActivity() {
         if (BuildConfig.DEBUG && next.getStringExtra("r1_test") == "wakeword") { WakeWord.testClip = java.io.File(filesDir, "wake-test.wav"); return }
         // Local test hook: adb shell am start -n …/.MainActivity --es r1_test tumble|celebrate|wake
         if (BuildConfig.DEBUG) when (next.getStringExtra("r1_test")) { "gadget" -> { startGadgetLink(); return }; "gadget_fresh" -> { startGadgetLink(fresh = true); return }; "classic_fresh" -> { startClassicFresh(); return }; "gadget_stop" -> { pairing?.close(); pairing = null; stopPhoneLink(); return } }
-        when (next.getStringExtra("r1_test")) { "work" -> { screen.setWorking(true); screen.activityNote = next.getStringExtra("text").orEmpty(); screen.postDelayed({ screen.setWorking(false); screen.activityNote = "" }, 9000) }; "lock" -> screen.postDelayed({ toggleRest() }, 1200); "music" -> screen.music.fake("River Flows in You", "Brooklyn Duo", AvatarSync.still(this)?.let { android.graphics.BitmapFactory.decodeFile(it.path) }); "musiccard" -> screen.openMusic(); "bluetooth" -> openBluetooth(); "apps" -> openApps(); "weather" -> showAnswerCard("weather", org.json.JSONObject().put("condition", next.getStringExtra("text") ?: "Cloudy").put("temperature", 42).put("location", "Sample City").put("rain_percent", 2).put("wind", "NW 4 mph").put("night", next.getIntExtra("n", 0) == 1), "t" + System.currentTimeMillis()); "score" -> showAnswerCard("score", org.json.JSONObject().put("league", "NBA").put("status", "Final").put("away_team", "BOS").put("away_score", 105).put("home_team", "CHA").put("home_score", 99), "t" + System.currentTimeMillis()); "briefing" -> showAnswerCard("card", org.json.JSONObject().put("label", "TONIGHT").put("title", "Christmas parade").put("body", "Starts at 7 on Main Street. Roads close from 6. Park at the school lot."), "t" + System.currentTimeMillis()); "timer" -> { android.util.Log.i("MuseR1", "timer test: exact=" + LocalClock.exact(this)); if (LocalClock.exact(this)) { LocalClock.add(this, ClockCommand("timer", seconds = next.getIntExtra("n", 8).toLong(), title = "Test")); watchClock() } }; "alarm" -> screen.showOverlay(AlarmCard(this, { screen.hideOverlay() }, { screen.hideOverlay() }).apply { title = "Alarm 1"; time = "04:47" }); "theme" -> screen.showOverlay(ThemePicker(this, AvatarSync.ownColor(this), AvatarSync.chosenColor(this)) { screen.hideOverlay() }); "tumble" -> screen.tumble(); "celebrate" -> screen.celebrate(); "wake" -> screen.wake(); "tray" -> screen.openTray(); "options" -> screen.showOptions(listOf("Mar 12-16, 4 nights", "Mar 12-17, 5 nights", "Let it lapse")) { index -> android.util.Log.i("MuseR1", "test option picked $index") }; "rest" -> screen.postDelayed({ toggleRest() }, 1500); "pill" -> screen.flashPill("Device hot", 6000); "peek" -> connection?.let { c -> scope.launch(Dispatchers.IO) { val at = next.getStringExtra("path").orEmpty(); if (at.startsWith("workspace/ts-spaces/")) { val b = runCatching { c.file(at, 2 * 1024 * 1024) }.getOrNull(); (String(b ?: ByteArray(0)).take(6000)).chunked(3000).forEach { android.util.Log.i("MuseR1", "peek ${b?.size}: $it") } } } }; "shape" -> connection?.let { c -> scope.launch(Dispatchers.IO) { runCatching { c.debugShape(next.getIntExtra("n", 10)) }.onFailure { android.util.Log.i("MuseR1", "shape failed " + it) } } }; "cards" -> connection?.let { c -> scope.launch(Dispatchers.IO) { runCatching { c.replayCards(next.getIntExtra("n", 60)) }.onFailure { android.util.Log.i("MuseR1", "cards failed " + it) } } }; "pics" -> connection?.let { c -> scope.launch { val paths = runCatching { withContext(Dispatchers.IO) { c.recentImagePaths() } }.getOrDefault(emptyList()); android.util.Log.i("MuseR1", "pics: " + paths.size); if (paths.isNotEmpty()) receiveImages("test-" + System.currentTimeMillis(), paths) } }; "outside" -> next.getStringExtra("text")?.let { receiveOutside("test-" + System.currentTimeMillis(), it, true) }; "say" -> next.getStringExtra("text")?.let { sendTypedMessage(it, plainConversation = true) }; "news" -> receiveOutside("test-" + System.currentTimeMillis(), "Flight to Rome just got cheaper. Ready to book?", true)}
+        when (next.getStringExtra("r1_test")) { "work" -> { screen.setWorking(true); screen.activityNote = next.getStringExtra("text").orEmpty(); screen.postDelayed({ screen.setWorking(false); screen.activityNote = "" }, 9000) }; "lock" -> screen.postDelayed({ toggleRest() }, 1200); "music" -> screen.music.fake("River Flows in You", "Brooklyn Duo", AvatarSync.still(this)?.let { android.graphics.BitmapFactory.decodeFile(it.path) }); "musiccard" -> screen.openMusic(); "bluetooth" -> openBluetooth(); "apps" -> openApps(); "weather" -> showAnswerCard("weather", org.json.JSONObject().put("condition", next.getStringExtra("text") ?: "Cloudy").put("temperature", 42).put("location", "Sample City").put("rain_percent", 2).put("wind", "NW 4 mph").put("night", next.getIntExtra("n", 0) == 1), "t" + System.currentTimeMillis()); "score" -> showAnswerCard("score", org.json.JSONObject().put("league", "NBA").put("status", "Final").put("away_team", "BOS").put("away_score", 105).put("home_team", "CHA").put("home_score", 99), "t" + System.currentTimeMillis()); "briefing" -> showAnswerCard("card", org.json.JSONObject().put("label", "TONIGHT").put("title", "Christmas parade").put("body", "Starts at 7 on Main Street. Roads close from 6. Park at the school lot."), "t" + System.currentTimeMillis()); "timer" -> { android.util.Log.i("MuseR1", "timer test: exact=" + LocalClock.exact(this)); if (LocalClock.exact(this)) { LocalClock.add(this, ClockCommand("timer", seconds = next.getIntExtra("n", 8).toLong(), title = "Test")); watchClock() } }; "alarm" -> screen.showOverlay(AlarmCard(this, { screen.hideOverlay() }, { screen.hideOverlay() }).apply { title = "Alarm 1"; time = "04:47" }); "theme" -> screen.showOverlay(ThemePicker(this, AvatarSync.ownColor(this), AvatarSync.chosenColor(this)) { screen.hideOverlay() }); "tumble" -> screen.tumble(); "celebrate" -> screen.celebrate(); "wake" -> screen.wake(); "tray" -> screen.openTray(); "options" -> screen.showOptions(listOf("Mar 12-16, 4 nights", "Mar 12-17, 5 nights", "Let it lapse")) { index -> android.util.Log.i("MuseR1", "test option picked $index") }; "rest" -> screen.postDelayed({ toggleRest() }, 1500); "pill" -> screen.flashPill("Device hot", 6000); "peek" -> connection?.let { c -> scope.launch(Dispatchers.IO) { val at = next.getStringExtra("path").orEmpty(); if (at.startsWith("workspace/ts-spaces/")) { val b = runCatching { c.file(at, 2 * 1024 * 1024) }.getOrNull(); (String(b ?: ByteArray(0)).take(6000)).chunked(3000).forEach { android.util.Log.i("MuseR1", "peek ${b?.size}: $it") } } } }; "shape" -> connection?.let { c -> scope.launch(Dispatchers.IO) { runCatching { c.debugShape(next.getIntExtra("n", 10), next.getStringExtra("chat") ?: chatSession) }.onFailure { android.util.Log.i("MuseR1", "shape failed " + it) } } }; "cards" -> connection?.let { c -> scope.launch(Dispatchers.IO) { runCatching { c.replayCards(next.getIntExtra("n", 60)) }.onFailure { android.util.Log.i("MuseR1", "cards failed " + it) } } }; "pics" -> connection?.let { c -> scope.launch { val paths = runCatching { withContext(Dispatchers.IO) { c.recentImagePaths() } }.getOrDefault(emptyList()); android.util.Log.i("MuseR1", "pics: " + paths.size); if (paths.isNotEmpty()) receiveImages("test-" + System.currentTimeMillis(), paths) } }; "outside" -> next.getStringExtra("text")?.let { receiveOutside("test-" + System.currentTimeMillis(), it, true) }; "say" -> next.getStringExtra("text")?.let { sendTypedMessage(it, plainConversation = true) }; "news" -> receiveOutside("test-" + System.currentTimeMillis(), "Flight to Rome just got cheaper. Ready to book?", true)}
     }
     internal val replyMuted get() = quietMode
     internal fun toggleReplyMute() = setReplyMode((voiceMode + 1) % 3)
@@ -1439,9 +1452,7 @@ class MainActivity : MuseActivity() {
                 val shot = data.optString("shot").takeIf { it.startsWith("sandbox:") }?.removePrefix("sandbox:")?.trimStart('/')
                 scope.launch {
                     val files = if (shot == null) emptyList() else fetchPictures(link, listOf(shot))
-                    val open = if (url.startsWith("http")) "\n[[r1_link:" + url.replace("]", "%5D").replace("|", "%7C") + "|Open page]]" else ""
-                    addToChat("browser-$id", (if (files.isEmpty()) "" else "[[r1_images:" + files[0].name + "]]\n") +
-                        "**Browser**: " + title + (if (domain.isBlank()) "" else "\n" + domain.removePrefix("www.")) + open)
+                    addToChat("browser-$id", LinkPreview.mark(url.takeIf { it.startsWith("http") }.orEmpty(), title, domain.removePrefix("www.").ifBlank { "Browser" }, files.firstOrNull()?.name.orEmpty()))
                 }
             }
             "space" -> {
@@ -1454,8 +1465,7 @@ class MainActivity : MuseActivity() {
                 scope.launch {
                     val files = if (shot.isBlank()) emptyList() else fetchPictures(link, listOf(shot))
                     kotlinx.coroutines.delay(900) // after the message it belongs to
-                    addToChat("card-space-$id", (if (files.isEmpty()) "" else "[[r1_images:" + files[0].name + "]]\n") +
-                        "**" + name + "**\nSpace\n[[r1_link:r1space:" + slug + "|Open]]")
+                    addToChat("card-space-$id", LinkPreview.mark("r1space:$slug", name, "Space", files.firstOrNull()?.name.orEmpty()))
                 }
             }
             "card" -> {
@@ -1663,7 +1673,7 @@ class MainActivity : MuseActivity() {
                     if (connection !== conn) return@launch
                     runCatching {
                         val tip = conn.chatTip(session)
-                        val key = "tip3_" + session.ifBlank { "main" }
+                        val key = "tip5_" + session.ifBlank { "main" }
                         if (tip > 0 && (first && session == current || tip != prefs.getLong(key, 0))) {
                             val fresh = hydratePictures(conn, conn.chatTurns(session = session))
                             if (fresh.isNotEmpty()) withContext(Dispatchers.Main) {
@@ -1724,6 +1734,7 @@ class MainActivity : MuseActivity() {
             if (session == chatSession) screen.openAnswer() else switchChat(session, title)
         }, { switchChat(java.util.UUID.randomUUID().toString(), "New chat", remember = true) }, { showSpaces() }) { screen.hideOverlay(bar) }
         bar.onHome = { screen.home() }
+        bar.onSettings = { screen.openSettings() }; bar.onCamera = { screen.onCamera() }
         screen.showDrawer(bar)
     }
     private fun switchChat(session: String, title: String, remember: Boolean = false) {
@@ -1789,6 +1800,12 @@ class MainActivity : MuseActivity() {
     private fun fetchPublicImage(address: String): java.io.File? = runCatching {
         val file = java.io.File(mediaDir, mediaName(address))
         if (decodable(file)) return@runCatching file else file.delete()
+        val bytes = fetchPublic(address, 6 * 1024 * 1024)?.takeIf { it.size > 200 } ?: return@runCatching null
+        file.writeBytes(bytes)
+        if (!decodable(file)) { file.delete(); return@runCatching null }
+        file
+    }.getOrNull()
+    private fun fetchPublic(address: String, limit: Int): ByteArray? = runCatching {
         var next = address
         repeat(4) {
             val url = java.net.URL(next)
@@ -1799,16 +1816,11 @@ class MainActivity : MuseActivity() {
                     (a is java.net.Inet4Address && (a.address[0].toInt() and 0xff) == 100 && (a.address[1].toInt() and 0xc0) == 64)  // 100.64/10
             }
             if (local) return@runCatching null
-            val open = (url.openConnection() as javax.net.ssl.HttpsURLConnection).apply { connectTimeout = 8000; readTimeout = 12000; instanceFollowRedirects = false }
+            val open = (url.openConnection() as javax.net.ssl.HttpsURLConnection).apply { connectTimeout = 8000; readTimeout = 12000; instanceFollowRedirects = false
+                setRequestProperty("User-Agent", "Mozilla/5.0 (compatible; MuseR1/" + BuildConfig.VERSION_NAME + "; link preview)") }
             try {
                 when (open.responseCode) {
-                    200 -> {
-                        val bytes = open.inputStream.use { it.readNBytes(6 * 1024 * 1024) }
-                        if (bytes.size <= 200) return@runCatching null
-                        file.writeBytes(bytes)
-                        if (!decodable(file)) { file.delete(); return@runCatching null }
-                        return@runCatching file
-                    }
+                    200 -> return@runCatching open.inputStream.use { it.readNBytes(limit) }
                     301, 302, 303, 307, 308 -> next = java.net.URL(url, open.getHeaderField("Location") ?: return@runCatching null).toString()
                     else -> return@runCatching null
                 }
@@ -1816,6 +1828,16 @@ class MainActivity : MuseActivity() {
         }
         null
     }.getOrNull()
+    /** A page a message links to, as a card; null when it gives no name. Kept on the device, so each page is asked once. */
+    private fun linkCard(url: String): String? {
+        dev.cameronpak.muser1.transport.SpaceRef.fromUrl(url)?.let { return LinkPreview.mark(url, dev.cameronpak.muser1.transport.SpaceRef.pretty(it), "Space") }
+        val kept = java.io.File(java.io.File(noBackupFilesDir, "previews").apply { mkdirs() }, mediaName(url))
+        if (kept.exists() && (kept.length() > 0 || System.currentTimeMillis() - kept.lastModified() < 24 * 60 * 60_000L)) return kept.readText().ifBlank { null }
+        val page = fetchPublic(url, 1024 * 1024)?.let { LinkPreview.parse(String(it), url) }
+        val mark = page?.let { LinkPreview.mark(url, it.title, it.site, if (it.image.isBlank()) "" else fetchPublicImage(it.image)?.name.orEmpty()) }
+        kept.writeText(mark.orEmpty())
+        return mark
+    }
     private val unhandled get() = getSharedPreferences("muse_unhandled", MODE_PRIVATE)
     private fun mediaName(path: String) = java.security.MessageDigest.getInstance("SHA-256").digest(path.trimStart('/').toByteArray()).joinToString("") { "%02x".format(it) }.take(24) + ".img"
     private val picturesShown = mutableSetOf<String>()
@@ -2891,37 +2913,30 @@ class MainActivity : MuseActivity() {
         stopContinuous(); speech.stop()
         val input = android.widget.EditText(this).apply {
             setText(preset ?: if (quote == null) typedDraft else ""); setSelection(text.length)
-            hint = UiText.text(this@MainActivity, "Muse에게 물어보세요", "Museに質問してください", "Ask Muse")
+            hint = if (quote == null) UiText.text(this@MainActivity, "Muse에게 물어보세요", "Museに質問してください", "Ask Muse") else UiText.text(this@MainActivity, "답장", "返信", "Reply")
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             filters = arrayOf(android.text.InputFilter.LengthFilter(if(photo == null) 4000 else 1000))
-            minLines = 2; maxLines = 4; textSize = 16f
         }
-        val dialog = MuseAlertDialogBuilder(this)
-            .setTitle(if (photo == null) UiText.text(this, "글로 대화", "文字で会話", "Type a message") else UiText.text(this, "사진에 이어 질문", "写真に続けて質問", "Follow up on photo"))
-            .setMessage(if (photo != null) UiText.text(this, "같은 사진을 질문과 함께 Muse에 다시 보냅니다.", "同じ写真を質問と一緒にMuseへ再送します。", "The same photo will be sent to Muse again with your question.") else quote?.let { "› " + it.take(90) })
-            .setView(input)
-            .setNeutralButton(UiText.text(this, "입력 언어", "入力言語", "Language"), null)
-            .setNegativeButton(UiText.text(this, "닫기", "閉じる", "Close"), null)
-            .setPositiveButton(UiText.text(this, "보내기", "送信", "Send"), null).create()
+        val dialog = ComposerSheet(this, AvatarSync.accentBright(this), input,
+            if (photo != null) UiText.text(this, "사진에 이어 질문", "写真に続けて質問", "Ask about this photo") else if (quote != null) UiText.text(this, "답장", "返信", "Reply") else UiText.text(this, "글로 대화", "文字で会話", "Message Muse"), quote)
         composer = dialog
         dialog.setOnDismissListener { typedDraft = input.text.toString(); composer = null }
         dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+            dialog.onKeyboard = {
                 input.requestFocus()
                 getSystemService(android.view.inputmethod.InputMethodManager::class.java).showInputMethodPicker()
             }
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            dialog.onSend = send@{
                 val message = input.text.toString().trim()
-                if (message.isBlank()) { input.error = UiText.text(this, "내용을 입력해 주세요", "内容を入力してください", "Enter a message"); return@setOnClickListener }
+                if (message.isBlank()) { input.error = UiText.text(this, "내용을 입력해 주세요", "内容を入力してください", "Enter a message"); return@send }
                 if (((!connected || connection == null) && LocalClockCommand.parse(message,languageMode.interpreting)==null && ReminderCommand.parse(message,languageMode.interpreting)==null) || sending || recording) {
-                    input.error = UiText.text(this, "Muse 연결 후 다시 보내 주세요", "Muse接続後に再度送信してください", "Connect to Muse before sending"); return@setOnClickListener
+                    input.error = UiText.text(this, "Muse 연결 후 다시 보내 주세요", "Muse接続後に再度送信してください", "Connect to Muse before sending"); return@send
                 }
                 if (photo == null) sendTypedMessage(if (quote == null) message else "> $quote\n\n$message", plainConversation)
                 else { PhotoQuestion.pending = photo.copy(question = message.take(1000)); sendPendingPhoto() }
                 input.setText(""); dialog.dismiss()
             }
             input.requestFocus()
-            dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
             input.postDelayed({ if (composer === dialog) getSystemService(android.view.inputmethod.InputMethodManager::class.java).showSoftInput(input, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT) }, 150)
         }
         dialog.show()
@@ -3073,10 +3088,11 @@ class MainActivity : MuseActivity() {
     internal fun conversationWheel(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) stayAwake()
         lastInteraction=android.os.SystemClock.elapsedRealtime()
+        if (msgMenu?.isAttachedToWindow == false) msgMenu = null
         if (msgMenu != null && event.keyCode in intArrayOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER)) {
             if (event.action == KeyEvent.ACTION_DOWN) {
-                if (event.keyCode in intArrayOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER)) msgPick(msgMenuAt)
-                else { msgMenuAt = (msgMenuAt + if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_UP) 2 else 1) % 3; msgMenu?.listView?.setItemChecked(msgMenuAt, true) }
+                if (event.keyCode in intArrayOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER)) msgMenu?.pick()
+                else msgMenu?.move(if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_UP) -1 else 1)
             }
             return true
         }

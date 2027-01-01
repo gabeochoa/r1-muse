@@ -11,7 +11,7 @@ package dev.cameronpak.muser1
 internal object SettingsMap {
     private val placed = linkedMapOf(
         "Voice and sound" to listOf("Sound", "Muse's own voice", "Without Muse's voice"),
-        "Display" to listOf("Theme", "Avatar shape", "Avatar size", "Wake on button only", "Screen timeout", "Conversation", "Rotation", "Tray buttons", "Display language"),
+        "Display" to listOf("Theme", "Avatar shape", "Avatar size", "Sidebar style", "Dim read chats", "Wake on button only", "Screen timeout", "Conversation", "Rotation", "Tray buttons", "Display language"),
         "Muse" to listOf("Live call", "Wake word", "Phone link", "Reconnect to Muse", "Refresh avatar", "Pair with Muse again", "Android RPA bonding", "Ignored from Muse"),
         "Device" to listOf("Wi-Fi and system", "Bluetooth", "Music controls", "Side button", "Block Android"),
         "About" to listOf("Version", "Apps", "Show all features"))

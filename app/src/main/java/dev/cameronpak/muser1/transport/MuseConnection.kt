@@ -365,14 +365,14 @@ class MuseConnection(
     }
 
     /** Local diagnostic: the structure of recent chat events (keys, types, short strings), to learn where media lives. */
-    suspend fun debugShape(limit: Int) {
+    suspend fun debugShape(limit: Int, session: String = chatSession) {
         fun shape(v: Any?, depth: Int): String = when (v) {
             is JSONObject -> if (depth > 6) "{…}" else "{" + v.keys().asSequence().joinToString(",") { k -> "$k:" + shape(v.opt(k), depth + 1) } + "}"
             is org.json.JSONArray -> "[" + v.length() + (if (v.length() > 0) " " + shape(v.opt(0), depth + 1) else "") + "]"
             is String -> if (v.startsWith("{") || v.startsWith("[")) "J" + (runCatching { shape(JSONObject(v), depth + 1) }.getOrNull() ?: runCatching { shape(org.json.JSONArray(v), depth + 1) }.getOrDefault("?")) else "'" + v.take(if (v.startsWith("http") || v.startsWith("/")) 150 else 28).replace("\n", " ") + "'" + (if (v.length > 28) "(${v.length})" else "")
             else -> v.toString()
         }
-        val rows = readHistory(null, limit).optJSONObject("result")?.optJSONArray("chat_events") ?: return
+        val rows = readHistory(null, limit, session).optJSONObject("result")?.optJSONArray("chat_events") ?: return
         for (i in 0 until rows.length()) { val row = rows.optJSONObject(i) ?: continue
             if (row.optString("event_name") == "message.assistant") {
                 val p = row.optJSONObject("payload")

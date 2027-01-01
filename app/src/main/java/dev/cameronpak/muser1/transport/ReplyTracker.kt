@@ -236,8 +236,7 @@ internal class ReplyTracker(
                     .put("url", clean(site?.optString("url"))).put("shot", clean(data.optJSONObject("latest_screenshot")?.optString("url"))))
                 return
             }
-            val paths = (PictureRefs.from(data) + listOf(p.optString("image_path"), p.optString("image_url")))
-                .filter { it.isNotBlank() && it != "null" }.distinct().take(6)
+            val paths = PictureRefs.tidy(PictureRefs.from(data) + listOf(p.optString("image_path"), p.optString("image_url")))
             val kind = p.optString("kind")
             if (kind !in setOf("image", "image_options")) {
                 val text = clean(p.optString("fallback_text")).ifBlank { clean(p.optString("display_text")) }

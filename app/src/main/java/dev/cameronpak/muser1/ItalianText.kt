@@ -70,7 +70,7 @@ internal object ItalianText {
         "Set up ElevenLabs first." to "Configura prima ElevenLabs.", "Configure ElevenLabs first" to "Configura prima ElevenLabs",
         "Available after ElevenLabs setup." to "Disponibile dopo aver configurato ElevenLabs.",
         "Eleven v4 generating speech" to "Eleven v4 genera la voce",
-        "Type a message" to "Scrivi un messaggio", "Enter a message" to "Scrivi un messaggio", "Ask Muse" to "Chiedi a Muse",
+        "Type a message" to "Scrivi un messaggio", "Enter a message" to "Scrivi un messaggio", "Ask Muse" to "Chiedi a Muse", "Ask about this photo" to "Chiedi di questa foto", "Message Muse" to "Scrivi a Muse", "Reply" to "Rispondi", "Copy" to "Copia", "Share" to "Condividi",
         "Sending to Muse" to "Invio a Muse", "Receiving reply" to "Ricezione della risposta",
         "Connect to Muse before sending" to "Collegati a Muse prima di inviare",
         "Wait for the current turn to finish." to "Aspetta che finisca la richiesta in corso.",
