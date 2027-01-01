@@ -73,6 +73,7 @@ internal class MuseScreen(
     fun hideOverlay() { overlay?.let { removeView(it) }; overlay = null; musicCard = null }
     fun showDrawer(view: View) { hideOverlay(); closeTray(); overlay = view; addView(view, indexOfChild(volume)); requestLayout() }
     fun hasOverlay() = overlay != null
+    fun home() { setPage(0) }
     fun back(): Boolean {
         (overlay as? ChatSidebar)?.let { it.close(); return true }
         if (overlay != null) { hideOverlay(); return true }

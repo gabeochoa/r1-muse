@@ -1692,6 +1692,7 @@ class MainActivity : MuseActivity() {
         bar = ChatSidebar(this, chats, chatSession, connected, { session, title ->
             if (session == chatSession) screen.openAnswer() else switchChat(session, title)
         }, { switchChat(java.util.UUID.randomUUID().toString(), "New chat", remember = true) }, { showSpaces() }) { screen.hideOverlay(bar) }
+        bar.onHome = { screen.home() }
         screen.showDrawer(bar)
     }
     private fun switchChat(session: String, title: String, remember: Boolean = false) {
