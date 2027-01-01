@@ -2,13 +2,12 @@ package dev.cameronpak.muser1
 
 /**
  * Where things sit on the conversation page: the owner's bubbles on the right, Muse's on the left, the Muse
- * small in the top right corner over the text. Sizes in pixels; no Android here, so it can be tested.
+ * small in the header at the top right. Sizes in pixels; no Android here, so it can be tested.
  */
 internal object ChatLayout {
     class Box(val side: Int, val left: Int, val top: Int)
 
-    /** The Muse on the conversation page: a fifth of the screen's width, in the top right corner. */
-    fun avatar(width: Int, margin: Int) = (width * .20f).toInt().let { Box(it, width - it - margin, margin) }
+    fun avatar(width: Int, margin: Int, side: Int, top: Int) = Box(side, width - side - margin, top)
 
     /** The widest the owner's words may run, so their bubble never spans the screen as Muse's can. */
     fun ownMost(avail: Int) = (avail * .84f).toInt()

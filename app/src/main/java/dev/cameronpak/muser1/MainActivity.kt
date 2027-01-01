@@ -617,6 +617,7 @@ class MainActivity : MuseActivity() {
             screen.onChats = { showChats() }
             screen.onWake = { wakeTouch() }
             screen.onCall = { if (chatSession.isBlank()) startVideoCall() else startCall() }
+            screen.chatTitle = knownChats().firstOrNull { it.first == chatSession }?.second ?: "Main chat"
             SpaceFiles.link = { connection }
             // Settings with a few named values open a list of them all instead of stepping to the next on each tap.
             screen.settingsChoices = { title ->
@@ -1662,7 +1663,7 @@ class MainActivity : MuseActivity() {
         if (recording) finishRecording(false)
         historyStore.save(history)
         disconnect(); speech.stop(); sendJob?.cancel(); turn++; activeTurn = null
-        chatSession = session; historyStore.use(session)
+        chatSession = session; screen.chatTitle = title; historyStore.use(session)
         getSharedPreferences("chats", MODE_PRIVATE).apply { edit().putStringSet("unread", getStringSet("unread", emptySet()).orEmpty() - session).apply() }
         history.clear(); historyLoaded = false; screen.message.text = ""
         screen.flashPill(title, 3000)

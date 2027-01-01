@@ -52,8 +52,7 @@ internal class MuseScreen(
     private fun styleConversation() {
         if (!simple) return
         message.gravity = if (sides) Gravity.START else Gravity.CENTER_HORIZONTAL
-        // The first message starts under the Muse in the corner, so nothing is hidden with the page at its top.
-        if (sides) message.setPadding(dp(20), maxOf(dp(54), ChatLayout.avatar(resources.displayMetrics.widthPixels, dp(16)).side + dp(26)), dp(20), dp(15))
+        if (sides) message.setPadding(dp(20), dp(54), dp(20), dp(15))
         else message.setPadding(dp(20), dp(54), dp(20), dp(15))
         message.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         scroll.setPadding(dp(8), 0, dp(8), if (sides) dp(12) else (min(resources.displayMetrics.widthPixels * .32f, resources.displayMetrics.heightPixels * .25f)).toInt() + dp(4))
@@ -138,6 +137,13 @@ internal class MuseScreen(
     private var darkView: View? = null
     var onWake: () -> Unit = {}
     var onCall: () -> Unit = {}
+    var chatTitle = "Main chat"
+        set(v) { field = v; headerTitle.text = v }
+    private val headerTitle = android.widget.TextView(context).apply {
+        text = "Main chat"; textSize = 18f; setTextColor(Color.rgb(255, 247, 234))
+        typeface = Typeface.create("sans-serif", Typeface.BOLD); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+        gravity = android.view.Gravity.CENTER_VERTICAL; visibility = View.GONE
+    }
     val callButton = android.widget.ImageButton(context).apply {
         setImageResource(R.drawable.ic_call); contentDescription = "Call on this chat"; visibility = View.GONE
         background = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(Color.WHITE); setStroke(1, Color.rgb(229, 225, 218)) }
@@ -459,6 +465,7 @@ internal class MuseScreen(
         if (page != -1) { chatAuto = false; removeCallbacks(chatClose) }
         for (view in listOf<View>(avatar, avatarVideo)) { view.animate().cancel(); view.alpha = 1f }
         avatarShown = true
+        if (width > 0) onSizeChanged(width, height, width, height)
         if (readerOpen) scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
         performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
         requestLayout(); invalidate()
@@ -1356,6 +1363,7 @@ internal class MuseScreen(
         addView(optionsBox)
         addView(clearHistory)
         addView(latest)
+        addView(headerTitle)
         addView(callButton)
         addView(volume)
         refreshDisplayLanguage()
@@ -1808,8 +1816,8 @@ internal class MuseScreen(
             val size = (base + (small - base) * compact).toInt()
             return intArrayOf(size, (baseTop + (chatTop - baseTop) * compact).toInt(), (w.toInt() - size) / 2)
         }
-        // Sides style: the Muse small in the top right corner, over the bubbles.
-        val chat = ChatLayout.avatar(w.toInt(), dp(16))
+        // Sides style: the Muse small in the header, top right.
+        val chat = ChatLayout.avatar(w.toInt(), dp(12), dp(50), dp(8))
         val side = base + (chat.side - base) * compact
         return intArrayOf(side.toInt(), (baseTop + (chat.top - baseTop) * compact).toInt(), ((w - side) / 2 + (chat.left - (w - side) / 2) * compact).toInt())
     }
@@ -1846,7 +1854,7 @@ internal class MuseScreen(
         latest.measure(exact(dp(48)), exact(dp(48)))
         if (pictureView.parent != null) pictureView.measure(exact(w), exact(h))
         volume.measure(exact(w), exact(h))
-        callButton.measure(exact(dp(42)), exact(dp(42)))
+        callButton.measure(exact(dp(44)), exact(dp(44))); headerTitle.measure(exact((w - dp(140)).coerceAtLeast(0)), exact(dp(66)))
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
@@ -1868,7 +1876,8 @@ internal class MuseScreen(
         val videoLeft = avatarLeft + (size - video) / 2
         avatarVideo.layout(videoLeft, videoTop, videoLeft + video, videoTop + video)
         val contentTop = conversationTop(w, h)
-        if (simple && !readerOpen) status.layout(dp(26), height - dp(34), width - dp(26), height - dp(12))
+        if (simple && sides && readerOpen) status.layout(0, 0, 0, 0)
+        else if (simple && !readerOpen) status.layout(dp(26), height - dp(34), width - dp(26), height - dp(12))
         else status.layout(dp(26), contentTop - dp(24), width - dp(26), contentTop)
         val labelTop = dp(22)
         captionLabel.layout((width - captionLabel.measuredWidth) / 2, labelTop, (width + captionLabel.measuredWidth) / 2, labelTop + captionLabel.measuredHeight)
@@ -1877,7 +1886,10 @@ internal class MuseScreen(
         overlay?.layout(0, 0, width, height)
         darkView?.layout(0, 0, width, height)
         callButton.visibility = if (simple && readerOpen) View.VISIBLE else View.GONE
-        callButton.layout(avatarLeft - dp(52), dp(16), avatarLeft - dp(10), dp(58))
+        headerTitle.visibility = if (simple && sides && readerOpen) View.VISIBLE else View.GONE
+        val callLeft = if (sides) width - dp(116) else avatarLeft - dp(54)
+        callButton.layout(callLeft, dp(11), callLeft + dp(44), dp(55))
+        headerTitle.layout(dp(14), 0, width - dp(126), dp(66))
         if (toys.parent != null) toys.layout(0, 0, width, height)
         if (pictureView.parent != null) pictureView.layout(0, 0, width, height)
         if (settingsPanel.parent != null) settingsPanel.layout(0, 0, width, height)
@@ -1886,14 +1898,14 @@ internal class MuseScreen(
         optionsBox.layout(0, height - optionsBox.measuredHeight, width, height)
         scroll.layout(0, contentTop, width, height - dp(8))
         hint.layout(dp(10), height - dp(53), width - dp(10), height - dp(17))
-        if (sides) clearHistory.layout(dp(14), dp(14), dp(62), dp(62)) // top left: the Muse has the right corner
+        if (sides) clearHistory.layout(dp(10), contentTop + dp(4), dp(58), contentTop + dp(52)) // below header
         else clearHistory.layout(width - dp(62), dp(14), width - dp(14), dp(62))
         latest.layout((width - dp(48)) / 2, height - dp(68), (width + dp(48)) / 2, height - dp(20))
         volume.layout(0, 0, width, height)
         updateLatestButton()
     }
 
-    private fun conversationTop(w: Float, h: Float) = if (simple) dp(6) else (h * .045f + min(w * .32f, h * .25f) + dp(27)).toInt()
+    private fun conversationTop(w: Float, h: Float) = if (simple) (if (sides && readerOpen) dp(72) else dp(6)) else (h * .045f + min(w * .32f, h * .25f) + dp(27)).toInt()
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)

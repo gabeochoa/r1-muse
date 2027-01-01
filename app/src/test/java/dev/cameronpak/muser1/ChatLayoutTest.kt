@@ -5,8 +5,8 @@ import org.junit.Test
 
 class ChatLayoutTest {
     @Test fun avatarSitsSmallAtTheTopRight() {
-        val box = ChatLayout.avatar(width = 480, margin = 8)
-        assertEquals(96, box.side); assertEquals(480 - 96 - 8, box.left); assertEquals(8, box.top)
+        val box = ChatLayout.avatar(width = 480, margin = 15, side = 62, top = 10)
+        assertEquals(62, box.side); assertEquals(480 - 62 - 15, box.left); assertEquals(10, box.top)
     }
     @Test fun ownBubbleIsPushedRightAsFarAsItsWidestLineAllows() {
         assertEquals(300, ChatLayout.ownIndent(avail = 400, widest = 100f))
