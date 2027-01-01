@@ -49,7 +49,7 @@ internal class ChatSidebar(context: Context, private val chats: List<Chat>, priv
     init {
         if (!muse) panel.setBackgroundColor(Color.rgb(18, 13, 12))
         val search = EditText(context).apply {
-            hint = "Search"; textSize = 15f; minHeight = 0; minimumHeight = 0; setTextColor(ink); setHintTextColor(faded); isSingleLine = true; imeOptions = EditorInfo.IME_ACTION_SEARCH
+            privateImeOptions = "nm"; hint = "Search"; textSize = 15f; minHeight = 0; minimumHeight = 0; setTextColor(ink); setHintTextColor(faded); isSingleLine = true; imeOptions = EditorInfo.IME_ACTION_SEARCH
             isFocusable = false
             setOnClickListener { isFocusable = true; isFocusableInTouchMode = true; requestFocus(); (context.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(this, 0) }
             setOnKeyListener { _, k, e -> if (k in intArrayOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN)) e.action != KeyEvent.ACTION_DOWN || wheel(if (k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_VOLUME_UP) -1 else 1) else false }

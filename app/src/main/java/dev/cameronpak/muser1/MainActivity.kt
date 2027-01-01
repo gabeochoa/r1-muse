@@ -65,6 +65,25 @@ class MainActivity : MuseActivity() {
     private fun resetReplyStream() {
         clearReplyWaiting(); replyStarted = false; replyStreams.clear(); speech.cancelWarmup()
     }
+    // Messages go out one after another, but the next does not wait for the answer to the last: only for its upload.
+    private val outbox = ArrayDeque<() -> Unit>()
+    private var outboxJob: Job? = null
+    private fun whenSent(send: () -> Unit) {
+        if (outbox.isEmpty() && sendJob?.isActive != true && !recording) { send(); return }
+        outbox.addLast(send)
+        if (outboxJob?.isActive == true) return
+        outboxJob = scope.launch { while (outbox.isNotEmpty()) { sendJob?.join(); if (recording) delay(100) else outbox.removeFirst()() } }
+    }
+    private fun notSent() = android.widget.Toast.makeText(this, tr("Your last message may not have been sent"), android.widget.Toast.LENGTH_LONG).show()
+    /** The turn each reply belongs to, so one still arriving stays under its own question. */
+    private val replyHome = LinkedHashMap<String, ConversationTurn>()
+    /** Voice notes by message id, for words that arrive after the next message went out. */
+    private val voiceTurns = LinkedHashMap<String, ConversationTurn>()
+    /** Every message sent from here, by its id in the chat. */
+    private val askTurns = LinkedHashMap<String, ConversationTurn>()
+    private fun sentAs(id: String?, turn: ConversationTurn) { if (id != null) { askTurns[id] = turn; if (askTurns.size > 32) askTurns.remove(askTurns.keys.first()) } }
+    /** What a voice reply answers, by turn. */
+    private val quoted = java.util.IdentityHashMap<ConversationTurn, String>()
     private fun clearReplyWaiting() { waitingJob?.cancel(); waitingJob = null }
     private fun startReplyWaiting() {
         lastOwnTurnAt = android.os.SystemClock.elapsedRealtime()
@@ -76,6 +95,7 @@ class MainActivity : MuseActivity() {
             while (sending && !replyStarted) {
                 val elapsed = android.os.SystemClock.elapsedRealtime() - waitingStarted
                 val phrase = ReplyWaiting.phrase(ReplyWaiting.topic(activeTurn?.user.orEmpty()), displaySpeechLanguage(), ReplyWaiting.stage(elapsed))
+                if (recording) { delay(100); continue } // the owner is saying the next thing
                 if (shown != phrase) { shown = phrase; updateStatus(phrase) }
                 if (ReplyWaiting.voiceDue(elapsed, waitingVoiceAttempted)) {
                     waitingVoiceAttempted = true
@@ -315,7 +335,36 @@ class MainActivity : MuseActivity() {
     private var msgMenu: MessageSheet? = null
     private var msgMenuText = ""
     internal fun inChat() = ::screen.isInitialized && (msgMenu != null || screen.inChat())
-    private fun replyTo(text: String?) { showComposer(quote = text?.replace(Regex("\\s+"), " ")?.take(180)) }
+    private fun replyTo(text: String?) = showTalk(text?.replace(Regex("\\s+"), " ")?.take(180))
+    private var talkSheet: TalkSheet? = null
+    private var talkPressAt = 0L
+    private fun showTalk(quote: String?) {
+        if (recording || inCall) return
+        speech.stop()
+        talkSheet = TalkSheet(this, quote, AvatarSync.accentBright(this), ::talkTap, { closeTalk(); showComposer(quote = quote) }, { if (recording) finishRecording(false) }, ::closeTalk)
+        screen.showSheet(talkSheet!!); stayAwake()
+    }
+    /** Starts listening, or sends what was said. */
+    private fun talkTap() {
+        stayAwake()
+        when {
+            recording -> finishRecording(true)
+            !connected -> talkSheet?.say("Not connected to Muse")
+            else -> startCapture(false)
+        }
+    }
+    /** The side button, pressed once while the sheet is up. The second press of a quick double does nothing more. */
+    internal fun talkPress(): Boolean {
+        if (talkSheet?.isAttachedToWindow != true) return false
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - talkPressAt > 600) { talkPressAt = now; talkTap() }
+        return true
+    }
+    private fun closeTalk() {
+        val sheet = talkSheet ?: return
+        talkSheet = null; screen.hideOverlay(sheet)
+        if (recording && !sideButtonRecording) finishRecording(true) // put away by something else: what was said is not lost
+    }
     private fun msgPick(at: Int) {
         val text = msgMenuText; closeMsgMenu()
         when (at) {
@@ -944,6 +993,7 @@ class MainActivity : MuseActivity() {
     override fun onNewIntent(next:Intent) {
         super.onNewIntent(next);setIntent(next)
         if (next.getBooleanExtra("wake_call", false)) { wakeCall(); return }
+        if (BuildConfig.DEBUG && next.getStringExtra("r1_test") == "voice") { val wav = java.io.File(filesDir, "voice-test.wav").readBytes(); whenSent { sendRecording(wav, next.getStringExtra("quote")) }; return }
         if (BuildConfig.DEBUG && next.getStringExtra("r1_test") == "wakeword") { WakeWord.testClip = java.io.File(filesDir, "wake-test.wav"); return }
         // Local test hook: adb shell am start -n …/.MainActivity --es r1_test tumble|celebrate|wake
         if (BuildConfig.DEBUG) when (next.getStringExtra("r1_test")) { "gadget" -> { startGadgetLink(); return }; "gadget_fresh" -> { startGadgetLink(fresh = true); return }; "classic_fresh" -> { startClassicFresh(); return }; "gadget_stop" -> { pairing?.close(); pairing = null; stopPhoneLink(); return } }
@@ -1341,7 +1391,7 @@ class MainActivity : MuseActivity() {
     }
 
     private fun renderConversation() {
-        screen.showConversation(history, transcriptPending)
+        if (recording) screen.showRecording(history) else screen.showConversation(history, transcriptPending)
         screen.setHistoryState(hasConversation, historyLoaded && !recording && !sending && !continuous)
     }
 
@@ -1404,7 +1454,6 @@ class MainActivity : MuseActivity() {
         seen.edit().putString("ids", (known + id).takeLast(60).joinToString(",")).apply()
         // Anything that arrives in the first seconds of a connection is backlog, not news.
         if (android.os.SystemClock.elapsedRealtime() - connectedAt < 4000) return
-        if (recording) return
         @Suppress("NAME_SHADOWING") val text = takeInlinePictures(text)
         if (text.isBlank()) return
         if (unprompted) wakeScreen()
@@ -1414,6 +1463,7 @@ class MainActivity : MuseActivity() {
             receiveReply(id, text, true)
             return
         }
+        if (recording) { history.add(ConversationTurn().also { it.replies[id] = text }); historyStore.save(history); renderConversation(); return } // shown, not spoken
         stayAwake()
         // On a call made here, Muse's answer goes under what the owner has just said rather than in a turn of its own.
         val turn = (if (ownCall(15_000)) callRecord.turnForAnswer(android.os.SystemClock.elapsedRealtime()) else null) ?: ConversationTurn().also { history.add(it) }
@@ -1942,7 +1992,7 @@ class MainActivity : MuseActivity() {
         android.util.Log.i("MuseR1", "note: sending " + wav.size + " bytes, " + ((notesDir.listFiles()?.size ?: 1) - 1) + " more waiting")
         stayAwake()
         startVoiceTurn()
-        val thisTurn = turn
+        val mine = activeTurn!!
         sendJob = scope.launch {
             try {
                 startReplyWaiting()
@@ -1950,11 +2000,11 @@ class MainActivity : MuseActivity() {
                 file.delete()
                 android.util.Log.i("MuseR1", "note: sent")
                 if (notesDir.listFiles()?.isNotEmpty() == true) { noteRetry?.cancel(); noteRetry = scope.launch { delay(15_000); sendWaitingNotes() } }
-                if (connection === current && turn == thisTurn && transcriptPending) fetchTranscript(current, userId, thisTurn)
+                if (connection === current && activeTurn === mine && transcriptPending) fetchTranscript(current, userId, mine)
             } catch (error: Exception) {
                 currentCoroutineContext().ensureActive()
                 android.util.Log.i("MuseR1", "note: send failed " + error.javaClass.simpleName)
-                if (connection === current && turn == thisTurn) {
+                if (connection === current && activeTurn === mine) {
                     sending = false; replySpeechStopped = true; speech.stop(); transcriptPending = false; turnTimeout?.cancel()
                     releaseScreenAwake(); updateStatus("SEND FAILED"); screen.flashPill("Note kept. It will be sent later", 6000)
                 }
@@ -1969,7 +2019,9 @@ class MainActivity : MuseActivity() {
     private fun receiveReply(id: String, text: String, done: Boolean) {
         wakeScreen()
         stayAwake()
-        val current = activeTurn ?: return
+        val current = replyHome.getOrPut(id) { connection?.questionOf(id)?.let { askTurns[it] } ?: activeTurn ?: return }
+        if (replyHome.size > 64) replyHome.remove(replyHome.keys.first())
+        val latest = current === activeTurn
         current.replies[id] = if (done && text.isNotEmpty()) text else current.replies.getOrDefault(id, "") + text
         if (done) current.replies[id] = takeInlinePictures(current.replies.getValue(id))
         // A reply arrives as many small pieces, sometimes dozens in one burst. Saving and redrawing the whole
@@ -1981,14 +2033,14 @@ class MainActivity : MuseActivity() {
             if (now - historySavedAt > 2000) { historySavedAt = now; historyStore.save(history) }
         }
         val fullReply = current.replies.getValue(id)
-        if (fullReply.isNotBlank() && !replyStarted) {
+        if (latest && fullReply.isNotBlank() && !replyStarted) {
             replyStarted = true; clearReplyWaiting()
-            updateStatus(funText("답변 받는 중", "応答を受信中", "Receiving reply"))
+            if (!recording) updateStatus(funText("답변 받는 중", "応答を受信中", "Receiving reply"))
         }
-        run {
+        if (!recording) run { // never over the owner's own voice
             val stream = replyStreams.getOrPut(id) { ReplySpeechStream() }
             val parts = stream.update(fullReply, done)
-            if (!quietMode && !replySpeechStopped && !museVoice) parts.forEach { part ->
+            if (latest && !quietMode && !replySpeechStopped && !museVoice) parts.forEach { part ->
                 speech.enqueue(part.text, part.offset, { stream.text }, replyLanguage())
             }
             // Local addition: speak the finished reply in Muse's own voice; Android's voice is the fallback.
@@ -1996,8 +2048,10 @@ class MainActivity : MuseActivity() {
                 speakInMuseVoice(id, fullReply)
             }
         }
-        if (done) {
-            sending = false; turnTimeout?.cancel(); updateStatus("REPLY RECEIVED")
+        if (done && latest) {
+            sending = false; turnTimeout?.cancel()
+            if (recording) return
+            updateStatus("REPLY RECEIVED")
             askPhotoIfMuseDidNot()
             if (simpleMode && fullReply.length > LONG_ANSWER) screen.post { screen.openAnswer() }
             if (current.replies.getValue(id).isBlank() && continuous) { stopContinuous(); return }
@@ -2044,12 +2098,17 @@ class MainActivity : MuseActivity() {
         return true
     }
 
-    private fun receiveTranscript(text: String) {
-        val current = activeTurn ?: return
-        current.user = text
-        PhotoCommand.parse(text)?.let { photoAsk = it; photoAskText = text; photoAskTurn = turn }
-        transcriptPending = false
-        transcriptFetch?.cancel()
+    private fun receiveTranscript(words: String, of: ConversationTurn? = activeTurn) {
+        val current = of ?: return
+        val quote = quoted[current]
+        // The note's own words; what went along with a reply to say what it answers is not among them.
+        val text = (if (quote == null) words else words.replace(replyContext(quote), "")).trim()
+        if (text.isBlank()) return
+        current.user = if (quote == null) text else "> $quote\n\n$text"
+        if (current === activeTurn) {
+            PhotoCommand.parse(text)?.let { photoAsk = it; photoAskText = text; photoAskTurn = turn }
+            transcriptPending = false
+        }
         historyStore.save(history)
         renderConversation()
     }
@@ -2692,11 +2751,11 @@ class MainActivity : MuseActivity() {
                 }
             } },
             { id, text, done -> runOnUiThread {
-                if (connection !== current || recording) return@runOnUiThread
+                if (connection !== current) return@runOnUiThread
                 receiveReply(id, text, done)
             } },
             { text -> runOnUiThread {
-                if (connection !== current || recording) return@runOnUiThread
+                if (connection !== current) return@runOnUiThread
                 if (!localTranscript) receiveTranscript(text)
             } }, ::recordConnectionDiagnostic, refreshDeviceId=store.identity.nodeId,
             onOutside = { id, text, unprompted -> runOnUiThread { if (connection === current) receiveOutside(id, text, unprompted) } },
@@ -2722,6 +2781,7 @@ class MainActivity : MuseActivity() {
             chatSession = chatSession)
         connection = current
         current.voiceReplies = museVoice
+        current.onEarlierTranscript = { id, text -> runOnUiThread { voiceTurns[id]?.let { receiveTranscript(text, it) } } }
         scope.launch {
             try {
                 withContext(Dispatchers.IO) { current.connect() }
@@ -2770,8 +2830,8 @@ class MainActivity : MuseActivity() {
     private fun startCapture(automatic: Boolean) {
         if(funModes.mode=="practice" && store.elevenLabs()==null){screen.showNotice(funText("음성 회화 연습에는 ElevenLabs 음성 인식 설정이 필요합니다. 키보드로도 연습할 수 있습니다.","音声練習にはElevenLabsの設定が必要です。文字でも練習できます。","Voice practice needs ElevenLabs speech recognition. You can also practice with the keyboard."));return}
         if (!historyLoaded || recording || languageDialog?.isShowing == true || controls?.isShowing == true || clearDialog?.isShowing == true) return
-        if (!connected || sending) {
-            if (!connected) screen.showNotice(if (store.credentials() == null) "Pair this r1 with Muse on your phone first."
+        if (!connected) {
+            screen.showNotice(if (store.credentials() == null) "Pair this r1 with Muse on your phone first."
                 else "Not connected.\nHold the empty background to reconnect.")
             return
         }
@@ -2788,9 +2848,7 @@ class MainActivity : MuseActivity() {
         recorder = capture
         try {
             capture.start(); recording = true
-            transcriptFetch?.cancel()
-            transcriptPending = false
-            turn++
+            turn++; talkSheet?.show(true)
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             updateStatus(if (automatic) "● 마이크 켜짐 · 말이 끝나면 자동 번역" else "LISTENING")
             screen.showRecording(history)
@@ -2819,7 +2877,6 @@ class MainActivity : MuseActivity() {
                 sideButtonNotice("Close the dialog, then hold the side button to talk.")
             !historyLoaded -> sideButtonNotice("Display history is still loading. Try holding again in a moment.")
             recording -> sideButtonNotice("A recording is already in progress.")
-            sending -> sideButtonNotice("Muse is still preparing your reply. Try holding again after it arrives.")
             else -> { beginRecording(); sideButtonRecording = recording; return recording }
         }
         return false
@@ -2866,13 +2923,20 @@ class MainActivity : MuseActivity() {
             if (hasConversation) renderConversation() else screen.showIdle()
             updateStatus(if (send) "HOLD A LITTLE LONGER" else "READY")
             if (continuous && send) scheduleListening()
+            talkSheet?.show(false); if (send) talkSheet?.say("Too short. Tap to talk")
             return
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         screen.markVoiceUsed()
+        val quote = talkSheet?.quote; closeTalk()
+        whenSent { sendRecording(wav, quote) }
+    }
+    private fun replyContext(quote: String) = "In reply to your message \"$quote\":"
+    private fun sendRecording(wav: ByteArray, quote: String?) {
         startVoiceTurn()
         val current = connection
-        val thisTurn = turn
+        val mine = activeTurn!!
+        if (quote != null) quoted[mine] = quote
         sendJob = scope.launch {
             try {
                 val eleven = store.elevenLabs()
@@ -2880,20 +2944,24 @@ class MainActivity : MuseActivity() {
                     updateStatus(UiText.text(this@MainActivity, "${tr(activeLanguageMode.input.label)} 음성 인식 중", "${tr(activeLanguageMode.input.label)} 音声認識中", "Transcribing ${tr(activeLanguageMode.input.label)}"))
                     val text = ElevenLabsClient(eleven).transcribe(wav, activeLanguageMode.input.code)
                     ensureActive()
-                    if (connection !== current || turn != thisTurn) return@launch
+                    if (connection !== current) return@launch
                     receiveTranscript(text)
                     if (funModes.mode!="practice" && handleLocalClock(text, true)) return@launch
                     startReplyWaiting()
-                    withContext(Dispatchers.IO) { checkNotNull(current).sendText(if(funModes.mode=="practice") practicePayload(text) else activeLanguageMode.message(text)) }
+                    val sentId = withContext(Dispatchers.IO) { checkNotNull(current).sendText(quote?.let { "> $it\n\n" }.orEmpty() + if(funModes.mode=="practice") practicePayload(text) else activeLanguageMode.message(text)) }
+                    sentAs(sentId, mine)
                 } else {
                     startReplyWaiting()
-                    val userId = withContext(Dispatchers.IO) { checkNotNull(current).sendVoice(wav, "") }
-                    if (connection === current && turn == thisTurn && transcriptPending) fetchTranscript(current!!, userId, thisTurn)
+                    val userId = withContext(Dispatchers.IO) { checkNotNull(current).sendVoice(wav, quote?.let { replyContext(it) }.orEmpty()) }
+                    sentAs(userId, mine)
+                    if (userId != null) { voiceTurns[userId] = mine; if (voiceTurns.size > 16) voiceTurns.remove(voiceTurns.keys.first()) }
+                    if (connection === current && mine.user.isNullOrBlank()) fetchTranscript(current!!, userId, mine)
                 }
             }
             catch (error: Exception) {
                 currentCoroutineContext().ensureActive()
-                if (connection === current && turn == thisTurn) {
+                if (connection === current && recording) { sending = false; turnTimeout?.cancel(); notSent() }
+                else if (connection === current && activeTurn === mine) {
                     stopContinuous(false)
                     sending = false; replySpeechStopped = true; speech.stop(); transcriptPending = false; turnTimeout?.cancel()
                     releaseScreenAwake()
@@ -2907,7 +2975,7 @@ class MainActivity : MuseActivity() {
     }
 
     private fun showComposer(preset: String? = null, plainConversation: Boolean = false, photo: PhotoQuestion.Request? = null, quote: String? = null) {
-        if (recording || sending || !historyLoaded || composer != null) {
+        if (recording || !historyLoaded || composer != null) {
             screen.showNotice(UiText.text(this, "현재 작업이 끝난 뒤 입력해 주세요.", "処理が終わってから入力してください。", "Wait for the current turn to finish.")); return
         }
         stopContinuous(); speech.stop()
@@ -2916,6 +2984,7 @@ class MainActivity : MuseActivity() {
             hint = if (quote == null) UiText.text(this@MainActivity, "Muse에게 물어보세요", "Museに質問してください", "Ask Muse") else UiText.text(this@MainActivity, "답장", "返信", "Reply")
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             filters = arrayOf(android.text.InputFilter.LengthFilter(if(photo == null) 4000 else 1000))
+            privateImeOptions = "nm" // no microphone key: nothing on the R1 answers it
         }
         val dialog = ComposerSheet(this, AvatarSync.accentBright(this), input,
             if (photo != null) UiText.text(this, "사진에 이어 질문", "写真に続けて質問", "Ask about this photo") else if (quote != null) UiText.text(this, "답장", "返信", "Reply") else UiText.text(this, "글로 대화", "文字で会話", "Message Muse"), quote)
@@ -2929,13 +2998,14 @@ class MainActivity : MuseActivity() {
             dialog.onSend = send@{
                 val message = input.text.toString().trim()
                 if (message.isBlank()) { input.error = UiText.text(this, "내용을 입력해 주세요", "内容を入力してください", "Enter a message"); return@send }
-                if (((!connected || connection == null) && LocalClockCommand.parse(message,languageMode.interpreting)==null && ReminderCommand.parse(message,languageMode.interpreting)==null) || sending || recording) {
+                if (((!connected || connection == null) && LocalClockCommand.parse(message,languageMode.interpreting)==null && ReminderCommand.parse(message,languageMode.interpreting)==null) || recording) {
                     input.error = UiText.text(this, "Muse 연결 후 다시 보내 주세요", "Muse接続後に再度送信してください", "Connect to Muse before sending"); return@send
                 }
                 if (photo == null) sendTypedMessage(if (quote == null) message else "> $quote\n\n$message", plainConversation)
                 else { PhotoQuestion.pending = photo.copy(question = message.take(1000)); sendPendingPhoto() }
                 input.setText(""); dialog.dismiss()
             }
+            if (photo == null && simpleMode) dialog.onMic = { dialog.dismiss(); showTalk(quote) }
             input.requestFocus()
             input.postDelayed({ if (composer === dialog) getSystemService(android.view.inputmethod.InputMethodManager::class.java).showSoftInput(input, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT) }, 150)
         }
@@ -2944,7 +3014,10 @@ class MainActivity : MuseActivity() {
 
     private fun sendTypedMessage(message: String, plainConversation: Boolean = false, origin: org.json.JSONObject? = null) {
         if (funModes.mode!="practice" && !plainConversation && handleLocalClock(message, false)) return
-        val current = connection ?: return
+        whenSent { sendTyped(message, plainConversation, origin) }
+    }
+    private fun sendTyped(message: String, plainConversation: Boolean, origin: org.json.JSONObject?) {
+        val current = connection ?: run { notSent(); return }
         activeLanguageMode = if (plainConversation) languageMode.copy(interpreting = false) else languageMode
         localTranscript = true
         replySpeechStopped=false
@@ -2958,11 +3031,13 @@ class MainActivity : MuseActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         startReplyWaiting()
         val payload = if(funModes.mode=="practice" && !plainConversation) practicePayload(message) else activeLanguageMode.message(message)
+        val mine = activeTurn!!
         sendJob = scope.launch {
-            try { withContext(Dispatchers.IO) { current.sendText(payload, origin) } }
+            try { sentAs(withContext(Dispatchers.IO) { current.sendText(payload, origin) }, mine) }
             catch (error: Exception) {
                 currentCoroutineContext().ensureActive()
-                if (connection === current) {
+                if (connection === current && recording) { sending = false; turnTimeout?.cancel(); notSent() }
+                else if (connection === current) {
                     sending = false; replySpeechStopped = true; speech.stop(); turnTimeout?.cancel()
                     releaseScreenAwake()
                     updateStatus("SEND FAILED")
@@ -3009,7 +3084,11 @@ class MainActivity : MuseActivity() {
         // A photo travels on the r1's own connection, never the phone link. Say so, instead of doing nothing.
         if (!connected && PhotoQuestion.pending != null && foreground === this)
             screen.flashPill(if (gadgetReady) "Photos need Wi-Fi. It sends when Wi-Fi is back" else "Not connected. It sends when connected", 5000)
-        if (!connected || !historyLoaded || sending || recording || foreground !== this) return
+        if (!connected || !historyLoaded || foreground !== this || PhotoQuestion.pending == null) return
+        whenSent { sendPhotoNow() }
+    }
+    private fun sendPhotoNow() {
+        if (!connected || foreground !== this) return // kept; it goes when the link or the screen is back
         val request = PhotoQuestion.pending ?: return
         val current = connection ?: return
         PhotoQuestion.pending = null
@@ -3027,11 +3106,13 @@ class MainActivity : MuseActivity() {
         updateStatus(UiText.text(this, "사진을 Muse에 전송 중", "写真をMuseに送信中", "Sending photo to Muse"))
         startReplyWaiting()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val mine = activeTurn!!
         sendJob = scope.launch {
-            try { withContext(Dispatchers.IO) { current.sendPhoto(request.jpeg, request.question) } }
+            try { sentAs(withContext(Dispatchers.IO) { current.sendPhoto(request.jpeg, request.question) }, mine) }
             catch (error: Exception) {
                 currentCoroutineContext().ensureActive()
-                if (connection === current) {
+                if (connection === current && recording) { sending = false; turnTimeout?.cancel(); notSent() }
+                else if (connection === current) {
                     sending = false; replySpeechStopped = true; speech.stop(); turnTimeout?.cancel()
                     releaseScreenAwake()
                     updateStatus("PHOTO SEND FAILED")
@@ -3055,7 +3136,7 @@ class MainActivity : MuseActivity() {
         renderConversation(); updateStatus("SENDING VOICE NOTE")
     }
 
-    private fun fetchTranscript(current: MuseConnection, userId: String?, thisTurn: Long) {
+    private fun fetchTranscript(current: MuseConnection, userId: String?, mine: ConversationTurn) {
         transcriptFetch = scope.launch {
             // History may be forbidden while live STT still arrives. Bound both paths together.
             withTimeoutOrNull(30_000) {
@@ -3069,14 +3150,14 @@ class MainActivity : MuseActivity() {
                             null
                         }
                     } else null
-                    if (connection !== current || recording || turn != thisTurn) return@withTimeoutOrNull
+                    if (connection !== current || !mine.user.isNullOrBlank()) return@withTimeoutOrNull
                     if (!text.isNullOrBlank()) {
-                        receiveTranscript(text); return@withTimeoutOrNull
+                        receiveTranscript(text, mine); if (!mine.user.isNullOrBlank()) return@withTimeoutOrNull
                     }
                     delay(2_000)
                 }
             }
-            if (connection === current && !recording && turn == thisTurn && transcriptPending) {
+            if (connection === current && activeTurn === mine && transcriptPending) {
                 transcriptPending = false
                 renderConversation()
             }
@@ -3138,6 +3219,7 @@ class MainActivity : MuseActivity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         // Back never leaves Jolly: pages close, then the chat curtain opens.
+        if (talkSheet != null) { if (recording) finishRecording(false); closeTalk(); return }
         if (::screen.isInitialized && screen.back()) return
         if (simpleMode) showChats() else finish()
     }
@@ -3146,7 +3228,8 @@ class MainActivity : MuseActivity() {
         continuous = false; resumeListening?.cancel(); sendJob?.cancel()
         if (recording) finishRecording(false)
         connected = false; sending = false; museBusy = false; replySpeechStopped=true; speech.stop(); turnTimeout?.cancel(); transcriptFetch?.cancel()
-        transcriptPending = false
+        transcriptPending = false; replyHome.clear(); voiceTurns.clear(); askTurns.clear(); quoted.clear()
+        if (outbox.isNotEmpty()) { outbox.clear(); notSent() }
         if (hasConversation && !recording) renderConversation()
         releaseScreenAwake();val previous=connection;connection=null;previous?.close()
     }

@@ -266,7 +266,7 @@ class MuseConnection(
     private var freshSide = false
     private fun subBody() = (if (chatSession.isBlank()) JSONObject() else JSONObject().put("session_id", chatSession)).toString().toByteArray()
     private var closed = false
-    private val replies = ReplyTracker(onUserTranscript, onReply).also { it.onOutside = onOutside; it.onCallUser = onCallUser; it.onCall = onCall;it.onOptions = onOptions; it.onActivity = onActivity; it.onImages = onImages; it.onExtra = onExtra; it.log = { line -> note(line) } }
+    private val replies = ReplyTracker(onUserTranscript, onReply).also { it.onOutside = onOutside; it.onCallUser = onCallUser; it.onCall = onCall;it.onOptions = onOptions; it.onActivity = onActivity; it.onImages = onImages; it.onExtra = onExtra; it.onEarlierTranscript = { id, text -> onEarlierTranscript(id, text) }; it.log = { line -> note(line) } }
     private var transcriptAfterSeq = 0L
 
     private class Vm(val token: String, val id: String)
@@ -313,16 +313,16 @@ class MuseConnection(
     }
 
     /** `origin`: for an answer picked from Muse's choices, the SDK's `metadata.message_origin`. */
-    suspend fun sendText(text: String, origin: JSONObject? = null) {
+    suspend fun sendText(text: String, origin: JSONObject? = null): String? {
         require(text.isNotBlank())
         val body = JSONObject().put("message", text).put("output_modality", "text")
         if (origin != null) body.put("metadata", JSONObject().put("message_origin", origin))
-        sendChat(body.toString().toByteArray())
+        return sendChat(body.toString().toByteArray())
     }
 
-    suspend fun sendPhoto(jpeg: ByteArray, question: String) {
-        sendChat(PhotoPayload.encode(jpeg, question))
-    }
+    suspend fun sendPhoto(jpeg: ByteArray, question: String): String? = sendChat(PhotoPayload.encode(jpeg, question))
+    /** The message of the owner's that a reply answers, where the chat's order tells. */
+    fun questionOf(reply: String) = replies.questionOf(reply)
 
     suspend fun sendVoice(wav: ByteArray, context: String = ""): String? {
         require(wav.size in 45..2 * 1024 * 1024) // local change: up to a minute, the SDK's own limit
@@ -347,18 +347,16 @@ class MuseConnection(
         return messageId.takeIf { before != null }
     }
 
+    /** Where in the history each voice note's words are to be looked for; several can be waiting at once. */
+    private val afterSeqs = LinkedHashMap<String, Long>()
     suspend fun userTranscript(messageId: String): String? {
-        val after = synchronized(lock) {
-            check(!closed && messageId == replies.userMessageId)
-            transcriptAfterSeq
-        }
+        val after = synchronized(lock) { check(!closed); checkNotNull(afterSeqs[messageId]) }
         val history = readHistory(after)
         synchronized(lock) {
-            if (messageId != replies.userMessageId) return null
             val rows = history.optJSONObject("result")?.optJSONArray("chat_events")
             for (index in 0 until (rows?.length() ?: 0)) {
                 val row = rows!!.optJSONObject(index) ?: continue
-                transcriptAfterSeq = maxOf(transcriptAfterSeq, row.optLong("seq"))
+                afterSeqs[messageId] = maxOf(afterSeqs[messageId] ?: 0, row.optLong("seq"))
             }
             return dev.cameronpak.muser1.transport.userTranscript(history, messageId)
         }
@@ -498,7 +496,7 @@ class MuseConnection(
             synchronized(lock) { subscription = start("POST", "/chat/subscribe", listOf(Header("content-type", "application/json"), Header("accept", "application/x-ndjson")), opened, subBody()); freshSide = false }
             runCatching { withTimeout(10_000) { opened.await() } }
         }
-        return synchronized(lock) { replies.userMessageId }
+        return synchronized(lock) { replies.userMessageId?.also { afterSeqs[it] = transcriptAfterSeq; if (afterSeqs.size > 8) afterSeqs.remove(afterSeqs.keys.first()) } }
     }
 
     private fun fetchVm(token: String): Vm? {
@@ -700,6 +698,8 @@ class MuseConnection(
 
     /** Local addition: when set, ask Muse to answer in voice mode so the reply can be fetched as speech. */
     @Volatile var voiceReplies = false
+    /** See [ReplyTracker.onEarlierTranscript]. */
+    @Volatile var onEarlierTranscript: (id: String, text: String) -> Unit = { _, _ -> }
 
     /**
      * Local addition: MP3 of a reply in Muse's own voice, as the SDK's stream_tts does

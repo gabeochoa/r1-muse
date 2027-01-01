@@ -27,6 +27,21 @@ internal class ReplyTracker(
      */
     var onCall: () -> Boolean = { false }
     private val ownIds = LinkedHashSet<String>()
+    /** The owner's messages by their place in the chat, whoever sent them. */
+    private val asked = java.util.TreeMap<Long, String>()
+    private val answered = LinkedHashSet<String>()
+    /** Reply id to the id of the message it answers. Streamed replies name no parent, but each has a place in the chat: it answers the message before it. */
+    private val questions = java.util.concurrent.ConcurrentHashMap<String, String>()
+    fun questionOf(reply: String): String? = questions[reply]
+    private fun place(json: JSONObject) {
+        val event = json.optString("event"); val payload = json.optJSONObject("payload") ?: return
+        val id = payload.optString("message_id").ifBlank { json.optString("message_id") }.ifBlank { payload.optString("id") }
+        if (id.isBlank()) return
+        if (event == "message.user") { json.optLong("seq", 0).takeIf { it > 0 }?.let { asked[it] = id; if (asked.size > 64) asked.pollFirstEntry() }; return }
+        if (event !in setOf("delta.message_start", "delta.text_append", "delta.message_done", "message.assistant") || questions.containsKey(id)) return
+        val at = payload.optLong("message_seq", 0).takeIf { it > 0 } ?: if (event == "message.assistant") json.optLong("seq", 0) else 0
+        if (at > 0) asked.lowerEntry(at)?.let { if (questions.size > 200) questions.clear(); questions[id] = it.value }
+    }
     private val callLines = object : LinkedHashMap<String, String>() {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 64
     }
@@ -147,12 +162,13 @@ internal class ReplyTracker(
             // that follows can be told apart from a message Muse sends on its own (the
             // streamed events themselves carry a blank parent).
             val uid = payload.optString("message_id").ifBlank { json.optString("message_id") }.ifBlank { payload.optString("id") }
-            if (uid.isNotBlank() && uid != userMessageId && uid !in userIds) outsideQuestionId = uid
+            if (uid in ownIds && uid != userMessageId) transcriptionText(payload)?.let { onEarlierTranscript(uid, it) }
+            else if (uid.isNotBlank() && uid != userMessageId && uid !in userIds) outsideQuestionId = uid
             return
         }
         if (!(event == "delta.message_done" || (event == "message.assistant" && payload.opt("display_text_ready") != false))) return
         val id = payload.optString("message_id").ifBlank { json.optString("message_id") }.ifBlank { payload.optString("id") }
-        if (id.isBlank() || id in finished || id in messageIds || !outsideSeen.add(id)) return
+        if (id.isBlank() || id in finished || id in past || id in messageIds || !outsideSeen.add(id)) return
         if (outsideSeen.size > 200) outsideSeen.clear()
         val text = replyText(payload)
         options(payload, id)
@@ -183,7 +199,16 @@ internal class ReplyTracker(
     private val pending = mutableListOf<JSONObject>()
     private var userText: String? = null
 
-    fun begin() { active = true; acked = false; userMessageId = null; userText = null; userIds.clear(); messageIds.clear(); finished.clear(); lengths.clear(); pending.clear(); outsideQuestionId = null }
+    /** Replies already given in full in earlier turns: a stored copy of one is not news. */
+    private val past = LinkedHashSet<String>()
+    /** Words of a voice note sent before the latest message: its own id, and the words. */
+    var onEarlierTranscript: (id: String, text: String) -> Unit = { _, _ -> }
+    /** A new message of the owner's. A reply still coming in from the turn before goes on under its own id. */
+    fun begin() {
+        past.addAll(finished); while (past.size > 64) past.remove(past.first())
+        val open = messageIds.filter { it !in finished && it in lengths }.takeLast(4)
+        active = true; acked = false; userMessageId = null; userText = null; userIds.clear(); messageIds.retainAll(open.toSet()); finished.clear(); lengths.keys.retainAll(open.toSet()); pending.clear(); outsideQuestionId = null
+    }
     fun cancel() { active = false; pending.clear() }
     fun ack(text: String) {
         val json = JSONObject(text)
@@ -200,6 +225,7 @@ internal class ReplyTracker(
         val json = try { JSONObject(text) } catch (_: Exception) { throw ProtocolException("invalid subscription event") }
         if (json.optString("type") != "event") return
         val seq = json.optLong("seq", 0)
+        place(json)
         // message.user uses the stored chat sequence, which can precede live status/snapshot sequences.
         // Bind it by the acknowledged ID and deduplicate its text instead of the subscription cursor.
         // Local fix: message.assistant does the same. Muse's follow-up answer after a lookup ("one sec",
@@ -262,11 +288,12 @@ internal class ReplyTracker(
             if (id == userMessageId) transcriptionText(payload)?.let { text ->
                 if (text != userText) { userText = text; onUserTranscript(text) }
             }
-            if (id.isNotBlank() && id != userMessageId && id !in userIds) outsideQuestionId = id
+            if (id in ownIds && id != userMessageId) transcriptionText(payload)?.let { onEarlierTranscript(id, it) }
+            else if (id.isNotBlank() && id != userMessageId && id !in userIds) outsideQuestionId = id
             return
         }
         val parent = payload.optString("reply_to_message_id").ifBlank { payload.optString("parent_message_id") }
-        if (id.isBlank() || id in finished) return
+        if (id.isBlank() || id in finished || id in past) return
         if (id !in messageIds) {
             // A message that does not answer this turn goes to the outside path. That is clear
             // when its parent points elsewhere. Streamed events carry a blank parent on
@@ -277,7 +304,9 @@ internal class ReplyTracker(
             // stays with the turn: that is how Muse's own "one sec, then the answer"
             // follow-up arrives.
             val laterStreamed = (event == "delta.message_start" || event == "delta.message_done") && finished.isNotEmpty()
-            if (parent !in userIds && parent !in messageIds && (parent.isNotBlank() || laterStreamed)) { outside(json); return }
+            // Unless its place in the chat says it is the first answer to a message sent from here.
+            val ours = questions[id]?.let { it in ownIds && it !in answered } == true
+            if (!ours && parent !in userIds && parent !in messageIds && (parent.isNotBlank() || laterStreamed)) { outside(json); return }
             if (messageIds.size >= 16) throw ProtocolException("too many reply messages")
             messageIds.add(id)
         }
@@ -291,6 +320,7 @@ internal class ReplyTracker(
             options(payload, id)
             if (text.isEmpty() && lengths.getOrDefault(id, 0) == 0) return
             finished.add(id)
+            questions[id]?.let { answered.add(it); if (answered.size > 64) answered.remove(answered.first()) }
             onReply(id, text, true)
         }
     }

@@ -189,14 +189,15 @@ internal class MuseScreen(
     private var chatMark = ""
     private val chatClose: Runnable = object : Runnable { override fun run() {
         if (!chatAuto || page != -1) return
-        if (avatarPhase == Phase.SPEAKING) { postDelayed(this, 3000); return }
+        // While Muse listens, works or speaks the chat stays: the small Muse in the corner shows what it is doing.
+        if (working || avatarPhase != Phase.QUIET) { postDelayed(this, 3000); return }
         chatAuto = false; setPage(0)
     } }
     private fun holdChat(millis: Long) { if (chatAuto) { removeCallbacks(chatClose); postDelayed(chatClose, millis) } }
     private fun autoChat() {
         if (locked) setLocked(false)
         if (page == 0 && tumbleStart == 0L) { chatAuto = true; setPage(-1) }
-        holdChat(if (working) 7000 else 22000)
+        holdChat(22000)
     }
     private fun chatAvatar() {
         val show = sides || page != -1 || atBottom() // in its corner the Muse does not have to make room for the text
@@ -1564,7 +1565,6 @@ internal class MuseScreen(
                 else -> captionNote("")
             }
             if (locked && indicator != null) setLocked(false)
-            if (indicator == Phase.LISTENING && page == -1 && chatAuto) { chatAuto = false; setPage(0) } // listening: the Muse has the screen
         }
         voiceIndicator = indicator?.let { VoiceIndicator(it) }
         val transcript = SpannableStringBuilder()
@@ -1777,7 +1777,7 @@ internal class MuseScreen(
         markPaint.style = Paint.Style.STROKE
     }
     /** Muse is busy with a turn: show its own working clip until the reply is in. */
-    fun setWorking(on: Boolean) { if (working != on) { working = on; if (on) { workingSince = android.os.SystemClock.uptimeMillis(); holdChat(6000) }; refreshAvatar(); requestLayout(); invalidate() } }
+    fun setWorking(on: Boolean) { if (working != on) { working = on; if (on) workingSince = android.os.SystemClock.uptimeMillis(); holdChat(22000); refreshAvatar(); requestLayout(); invalidate() } }
 
     /** Local addition: show the synced still and the clip that fits the current state. */
     fun refreshAvatar() {
@@ -1973,8 +1973,8 @@ internal class MuseScreen(
         caption.layout((width - caption.measuredWidth) / 2, captionTop, (width + caption.measuredWidth) / 2, captionTop + caption.measuredHeight)
         overlay?.layout(0, 0, width, height)
         darkView?.layout(0, 0, width, height)
-        callButton.visibility = if (simple && readerOpen && (overlay == null || overlay is MessageSheet)) View.VISIBLE else View.GONE
-        headerTitle.visibility = if (simple && sides && readerOpen && (overlay == null || overlay is MessageSheet)) View.VISIBLE else View.GONE
+        callButton.visibility = if (simple && readerOpen && darkView == null && (overlay == null || overlay is MessageSheet || overlay is TalkSheet)) View.VISIBLE else View.GONE
+        headerTitle.visibility = if (simple && sides && readerOpen && (overlay == null || overlay is MessageSheet || overlay is TalkSheet)) View.VISIBLE else View.GONE
         val callLeft = if (sides) width - dp(116) else avatarLeft - dp(54)
         callButton.layout(callLeft, dp(11), callLeft + dp(44), dp(55))
         headerTitle.layout(dp(14), 0, width - dp(126), dp(66))

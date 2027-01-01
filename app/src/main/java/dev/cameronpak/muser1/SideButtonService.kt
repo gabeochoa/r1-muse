@@ -135,6 +135,7 @@ class SideButtonService : AccessibilityService() {
             SideButtonGesture.Action.LOCK -> {
                 // Local addition: during a call one press hangs up.
                 if (MainActivity.foreground?.sideButtonEndsCall() == true) return
+                if (MainActivity.foreground?.talkPress() == true) return
                 if (MainActivity.foreground?.pickChat() == true) return
                 // Local addition: two presses in quick succession call Muse. So one press waits a moment to see
                 // whether a second follows, and only then does what one press does.

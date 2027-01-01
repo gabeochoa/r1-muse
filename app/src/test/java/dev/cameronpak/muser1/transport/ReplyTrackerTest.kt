@@ -181,4 +181,42 @@ class ReplyTrackerTest {
         assertEquals(listOf("Muse on Rabbit is working."), replies)
         assertEquals(listOf("reply"), spoken)
     }
+
+    @Test fun aReplyStillArrivingGoesOnAfterTheNextMessage() {
+        val got = mutableListOf<String>(); val outside = mutableListOf<String>(); val words = mutableListOf<String>()
+        val tracker = ReplyTracker { id, text, done -> got.add("$id:$text:$done") }
+        tracker.onOutside = { id, _, _ -> outside.add(id) }; tracker.onEarlierTranscript = { id, text -> words.add("$id:$text") }
+        tracker.begin(); tracker.ack("""{"message_id":"first"}""")
+        tracker.event("""{"type":"event","seq":1,"event":"delta.text_append","payload":{"message_id":"r1","text":"Half"}}""")
+        tracker.begin(); tracker.ack("""{"message_id":"second"}""")
+        tracker.event("""{"type":"event","seq":2,"event":"message.user","payload":{"message_id":"first","display_text":"What I said"}}""")
+        tracker.event("""{"type":"event","seq":3,"event":"delta.text_append","payload":{"message_id":"r1","text":" done"}}""")
+        tracker.event("""{"type":"event","seq":4,"event":"delta.message_done","payload":{"message_id":"r1","content":"Half done"}}""")
+        tracker.event("""{"type":"event","seq":5,"event":"delta.message_done","payload":{"message_id":"r2","parent_message_id":"second","content":"Second"}}""")
+        tracker.begin(); tracker.ack("""{"message_id":"third"}""")
+        tracker.event("""{"type":"event","seq":3,"event":"message.assistant","payload":{"message_id":"r1","reply_to_message_id":"first","display_text":"Half done"}}""")
+        assertEquals(listOf("r1:Half:false", "r1: done:false", "r1:Half done:true", "r2:Second:true"), got)
+        assertEquals(listOf("first:What I said"), words); assertTrue(outside.isEmpty())
+    }
+
+    // As Muse really sends it: three messages from here, each taken up only once the one before is answered.
+    @Test fun answersFindTheirOwnQuestionWhenMessagesOverlap() {
+        val got = mutableListOf<String>(); val outside = mutableListOf<String>()
+        lateinit var tracker: ReplyTracker
+        tracker = ReplyTracker { id, text, done -> if (done) got.add(tracker.questionOf(id) + ">" + text) }
+        tracker.onOutside = { _, text, _ -> outside.add(text) }
+        fun user(seq: Int, id: String) = tracker.event("""{"type":"event","seq":$seq,"event":"message.user","payload":{"message_id":"$id","display_text":"$id"}}""")
+        var live = 1000
+        fun reply(id: String, at: Int, text: String) {
+            tracker.event("""{"type":"event","seq":${live++},"event":"delta.message_start","payload":{"message_id":"$id","message_seq":$at}}""")
+            tracker.event("""{"type":"event","seq":${live++},"event":"delta.text_append","payload":{"message_id":"$id","parent_message_id":"$id","message_seq":$at,"text":"$text"}}""")
+            tracker.event("""{"type":"event","seq":${live++},"event":"delta.message_done","payload":{"message_id":"$id","message_seq":$at,"content":"$text"}}""")
+        }
+        tracker.begin(); tracker.ack("""{"message_id":"q1"}"""); user(435, "q1")
+        tracker.begin(); tracker.ack("""{"message_id":"q2"}""")
+        tracker.begin(); tracker.ack("""{"message_id":"q3"}""")
+        reply("r1", 437, "one"); user(439, "q2"); reply("r2", 441, "two"); user(443, "q3"); reply("r3", 444, "three")
+        reply("r4", 446, "a follow-up")
+        assertEquals(listOf("q1>one", "q2>two", "q3>three"), got); assertEquals(listOf("a follow-up"), outside)
+    }
 }

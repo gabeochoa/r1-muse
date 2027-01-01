@@ -54,6 +54,10 @@ internal class ComposerSheet(context: Context, private val accent: Int, private 
     private fun dp(n: Int) = (n * context.resources.displayMetrics.density).toInt()
     var onSend: () -> Unit = {}
     var onKeyboard: () -> Unit = {}
+    /** Set when talking instead is possible: the round button is then a microphone until something is typed. */
+    var onMic: (() -> Unit)? = null
+        set(value) { field = value; ready() }
+    private var ready: () -> Unit = {}
     private fun icon(picture: Int, label: String, act: () -> Unit) = ImageView(context).apply {
         setImageResource(picture); contentDescription = label; isClickable = true; setOnClickListener { act() }; setPadding(dp(11), dp(11), dp(11), dp(11)); imageTintList = ColorStateList.valueOf(Sheet.soft)
     }
@@ -76,8 +80,12 @@ internal class ComposerSheet(context: Context, private val accent: Int, private 
             highlightColor = Color.argb(90, Color.red(accent), Color.green(accent), Color.blue(accent))
             if (android.os.Build.VERSION.SDK_INT >= 29) textCursorDrawable = GradientDrawable().apply { setColor(accent); setSize(dp(2), dp(22)) }
         }
-        val send = ImageView(context).apply { setImageResource(R.drawable.ic_send); contentDescription = UiText.translate(context, "Send"); setPadding(dp(11), dp(11), dp(11), dp(11)); imageTintList = ColorStateList.valueOf(Color.WHITE); setOnClickListener { onSend() } }
-        fun ready() { send.background = Sheet.round(if (input.text.isBlank()) Sheet.field else accent, dp(23).toFloat()); send.alpha = if (input.text.isBlank()) .5f else 1f }
+        val send = ImageView(context).apply { setImageResource(R.drawable.ic_send); contentDescription = UiText.translate(context, "Send"); setPadding(dp(11), dp(11), dp(11), dp(11)); imageTintList = ColorStateList.valueOf(Color.WHITE); setOnClickListener { val mic = onMic; if (input.text.isBlank() && mic != null) mic() else onSend() } }
+        ready = {
+            val talk = input.text.isBlank() && onMic != null; val off = input.text.isBlank() && !talk
+            send.setImageResource(if (talk) R.drawable.ic_mic else R.drawable.ic_send); send.contentDescription = UiText.translate(context, if (talk) "Tap to talk" else "Send")
+            send.background = Sheet.round(if (off) Sheet.field else accent, dp(23).toFloat()); send.alpha = if (off) .5f else 1f
+        }
         input.addTextChangedListener(object : android.text.TextWatcher {
             override fun afterTextChanged(s: android.text.Editable?) = ready()
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
