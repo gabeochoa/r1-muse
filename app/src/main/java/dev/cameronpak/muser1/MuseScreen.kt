@@ -1918,8 +1918,8 @@ internal class MuseScreen(
         caption.layout((width - caption.measuredWidth) / 2, captionTop, (width + caption.measuredWidth) / 2, captionTop + caption.measuredHeight)
         overlay?.layout(0, 0, width, height)
         darkView?.layout(0, 0, width, height)
-        callButton.visibility = if (simple && readerOpen) View.VISIBLE else View.GONE
-        headerTitle.visibility = if (simple && sides && readerOpen) View.VISIBLE else View.GONE
+        callButton.visibility = if (simple && readerOpen && overlay == null) View.VISIBLE else View.GONE
+        headerTitle.visibility = if (simple && sides && readerOpen && overlay == null) View.VISIBLE else View.GONE
         val callLeft = if (sides) width - dp(116) else avatarLeft - dp(54)
         callButton.layout(callLeft, dp(11), callLeft + dp(44), dp(55))
         headerTitle.layout(dp(14), 0, width - dp(126), dp(66))

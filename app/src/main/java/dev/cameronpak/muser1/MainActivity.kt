@@ -239,6 +239,26 @@ class MainActivity : MuseActivity() {
     private fun followUpWindowLabel() = if (followUpWindowMinutes() == 2) "2 mins" else "15 mins"
     private fun screenTimeoutLabel() = when (val s = screenTimeoutSecs) {
         0 -> "Never"; 15, 30 -> "$s secs"; 60 -> "1 min"; 120 -> "2 mins"; else -> "${s / 60} mins" }
+    private suspend fun hydratePictures(conn: MuseConnection, turns: List<ConversationTurn>): List<ConversationTurn> {
+        val remote = Regex("""\[\[r1_remote:([^\]]*)]]""")
+        var found = 0; var kept = 0
+        suspend fun one(text: String, own: Boolean): String {
+            var out = text
+            for (m in remote.findAll(text)) {
+                found++
+                val files = fetchPictures(conn, m.groupValues[1].split('|').map { java.net.URLDecoder.decode(it, "UTF-8") }).distinctBy { java.security.MessageDigest.getInstance("SHA-256").digest(it.readBytes()).joinToString("") { b -> "%02x".format(b) } }
+                val mark = if (files.isEmpty()) "[photo unavailable]" else { kept++; if (own) files.joinToString("\n") { "[[r1_photo:${it.name}]]" } else "[[r1_images:" + files.joinToString("|") { it.name } + "]]" }
+                out = out.replace(m.value, mark)
+            }
+            return out
+        }
+        for (turn in turns) {
+            turn.user = turn.user?.let { one(it, true) }
+            for ((k, v) in turn.replies.toMap()) turn.replies[k] = one(v, false)
+        }
+        if (found > 0) android.util.Log.i("MuseR1", "history pictures $kept/$found")
+        return turns
+    }
     private var chatSync: Job? = null
     private var webSync: Job? = null
     private var webView: android.webkit.WebView? = null
@@ -1612,9 +1632,9 @@ class MainActivity : MuseActivity() {
                     if (connection !== conn) return@launch
                     runCatching {
                         val tip = conn.chatTip(session)
-                        val key = "tip_" + session.ifBlank { "main" }
+                        val key = "tip3_" + session.ifBlank { "main" }
                         if (tip > 0 && (first && session == current || tip != prefs.getLong(key, 0))) {
-                            val fresh = conn.chatTurns(session = session)
+                            val fresh = hydratePictures(conn, conn.chatTurns(session = session))
                             if (fresh.isNotEmpty()) withContext(Dispatchers.Main) {
                                 if (session == chatSession) {
                                     if (historyLoaded && !sending && activeTurn == null) { history.clear(); history.addAll(fresh); historyStore.save(history); renderConversation(); screen.jumpToLatest() }
@@ -1736,7 +1756,7 @@ class MainActivity : MuseActivity() {
      */
     private fun fetchPublicImage(address: String): java.io.File? = runCatching {
         val file = java.io.File(mediaDir, mediaName(address))
-        if (file.length() > 0) return@runCatching file
+        if (decodable(file)) return@runCatching file else file.delete()
         var next = address
         repeat(4) {
             val url = java.net.URL(next)
@@ -1753,10 +1773,9 @@ class MainActivity : MuseActivity() {
                     200 -> {
                         val bytes = open.inputStream.use { it.readNBytes(6 * 1024 * 1024) }
                         if (bytes.size <= 200) return@runCatching null
-                        val size = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, size)
-                        if (size.outWidth <= 0) return@runCatching null                    // not a picture
-                        file.writeBytes(bytes); return@runCatching file
+                        file.writeBytes(bytes)
+                        if (!decodable(file)) { file.delete(); return@runCatching null }
+                        return@runCatching file
                     }
                     301, 302, 303, 307, 308 -> next = java.net.URL(url, open.getHeaderField("Location") ?: return@runCatching null).toString()
                     else -> return@runCatching null
@@ -1784,7 +1803,7 @@ class MainActivity : MuseActivity() {
         return runCatching { android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(file)) { d, _, _ -> d.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE; d.setTargetSampleSize(16) }.recycle() }.isSuccess
     }
     private suspend fun fetchPictures(link: MuseConnection, paths: List<String>): List<java.io.File> = withContext(Dispatchers.IO) {
-        mediaDir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(80)?.forEach { it.delete() }
+        mediaDir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(400)?.forEach { it.delete() }
         paths.take(6).mapNotNull { raw -> runCatching {
             val path = raw.removePrefix("sandbox:").trimStart('/')
                 .let { if (it.startsWith("fs/raw/")) java.net.URLDecoder.decode(it.removePrefix("fs/raw/").substringBefore('?'), "UTF-8") else it }

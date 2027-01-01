@@ -236,22 +236,7 @@ internal class ReplyTracker(
                     .put("url", clean(site?.optString("url"))).put("shot", clean(data.optJSONObject("latest_screenshot")?.optString("url"))))
                 return
             }
-            fun picturesIn(value: Any?, key: String = "", depth: Int = 0): List<String> {
-                if (depth > 6) return emptyList()
-                return when (value) {
-                    is String -> {
-                        val path = value.substringBefore('?').lowercase()
-                        val named = listOf("image", "photo", "picture", "thumbnail", "preview").any { it in key.lowercase() }
-                        if (value.isNotBlank() && value != "null" &&
-                            (listOf(".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".heic", ".heif").any { path.endsWith(it) } || named && (value.startsWith("https://") || "/fs/raw/" in value || value.startsWith("sandbox:"))))
-                            listOf(value) else emptyList()
-                    }
-                    is org.json.JSONArray -> (0 until value.length()).flatMap { picturesIn(value.opt(it), key, depth + 1) }
-                    is JSONObject -> value.keys().asSequence().flatMap { k -> picturesIn(node(value.opt(k)) ?: value.opt(k), k, depth + 1) }.toList()
-                    else -> emptyList()
-                }
-            }
-            val paths = (picturesIn(data) + listOf(p.optString("image_path"), p.optString("image_url")))
+            val paths = (PictureRefs.from(data) + listOf(p.optString("image_path"), p.optString("image_url")))
                 .filter { it.isNotBlank() && it != "null" }.distinct().take(6)
             val kind = p.optString("kind")
             if (kind !in setOf("image", "image_options")) {

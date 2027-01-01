@@ -3,6 +3,7 @@ package dev.cameronpak.muser1.transport
 import dev.cameronpak.muser1.ConversationTurn
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URLEncoder
 
 /** Stored chat rows -> turns, as Hanabi's Muse bridge reads them: rows may nest the message under payload. */
 internal object SideChats {
@@ -14,14 +15,21 @@ internal object SideChats {
             val p = row.optJSONObject("payload") ?: JSONObject()
             fun s(k: String) = row.optString(k).ifBlank { p.optString(k) }
             if (s("session_id").isNotBlank() && session.isNotBlank() && s("session_id") != session) return@mapNotNull null
-            val role = when (s("event_name").ifBlank { s("event") }) { "message.user" -> "user"; "message.assistant", "delta.message_done" -> "assistant"; "" -> s("role"); else -> return@mapNotNull null }
+            val role = when (s("event_name").ifBlank { s("event") }) { "message.user" -> "user"; "message.assistant", "delta.message_done", "delta.presentation" -> "assistant"; "" -> s("role"); else -> return@mapNotNull null }
             if (role !in setOf("user", "assistant")) return@mapNotNull null
             if ((row.has("display_text_ready") && !row.optBoolean("display_text_ready", true)) || (p.has("display_text_ready") && !p.optBoolean("display_text_ready", true))) return@mapNotNull null
+            val pics = mutableListOf<String>()
+            for (o in listOf(p, row)) for (k in listOf("data", "widgets", "presentations", "resources", "segments", "attachments", "files", "images", "image", "image_path", "image_url", "file", "path")) pics += PictureRefs.from(o.opt(k), k)
             var text = text(p).ifBlank { text(row) }
+            pics += Regex("""\[file:\s*([^\]]+)""").findAll(text).map { it.groupValues[1].trim() }.filter { PictureRefs.from(it).isNotEmpty() }
+            pics += Regex("""!\[[^\]]*]\(([^)\s]+)\)""").findAll(text).map { it.groupValues[1] }
+            text = text.replace(Regex("""\s*!\[[^\]]*]\([^)\s]+\)"""), "")
             if (role == "user") text = text.substringBefore("\n[file:").trim().takeUnless { it == "[Voice note]" } ?: ""
             text = text.replace(Regex("[\u2066-\u2069]"), "").trim()
             val widgets = row.optJSONArray("widgets") ?: p.optJSONArray("widgets")
             if (text.isBlank() && widgets != null) text = (0 until widgets.length()).joinToString("\n") { widgets.optJSONObject(it)?.optString("fallback_text").orEmpty() }.trim()
+            val paths = pics.filter { it.isNotBlank() && it != "null" }.distinct().take(6)
+            if (paths.isNotEmpty()) text = listOfNotNull("[[r1_remote:" + paths.joinToString("|") { URLEncoder.encode(it, "UTF-8") } + "]]", text.takeIf { it.isNotBlank() }).joinToString("\n")
             if (text.isBlank()) null else Row(role, text, s("message_id").ifBlank { s("id") }, row.optLong("seq", p.optLong("seq")))
         }.sortedBy { it.seq }.distinctBy { it.id.ifBlank { "${it.seq}/${it.role}/${it.text}" } }
         val out = mutableListOf<ConversationTurn>()
